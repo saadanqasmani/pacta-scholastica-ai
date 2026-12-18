@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Download, FileText, GraduationCap, Plane, Plus, Trash2 } from 'lucide-react';
+import { Building2, Check, Download, FileText, GraduationCap, Handshake, Plane, Plus, Trash2 } from 'lucide-react';
 import { db } from '@/lib/localdb';
 import { cn } from '@/lib/utils';
 import {
@@ -54,6 +54,18 @@ const T = {
     already: (n: number) => `There is already a record of ${n} for this partner, year and direction. Saving adds a separate one.`,
     changeFrom: (n: number) => `Currently ${n}.`,
     confirmNote: 'Nothing is saved until you press save.',
+    addUni: 'Add a university',
+    request: 'Partnership request',
+    uniName: 'University name',
+    country: 'Country',
+    city: 'City or region',
+    website: 'Website',
+    alsoRequest: 'Then send a partnership request',
+    note: 'Note to include',
+    saveUni: 'Add university',
+    saveUniReq: 'Add and send request',
+    send: 'Send request',
+    confirmSend: 'Nothing is added or sent until you press the button.',
   },
   tr: {
     mou: 'MOU taslağı',
@@ -90,6 +102,18 @@ const T = {
     already: (n: number) => `Bu ortak, yıl ve yön için zaten ${n} öğrencilik bir kayıt var. Kaydetmek ayrı bir kayıt ekler.`,
     changeFrom: (n: number) => `Şu an ${n}.`,
     confirmNote: 'Kaydet’e basana kadar hiçbir şey kaydedilmez.',
+    addUni: 'Üniversite ekle',
+    request: 'Ortaklık talebi',
+    uniName: 'Üniversite adı',
+    country: 'Ülke',
+    city: 'Şehir veya bölge',
+    website: 'Web sitesi',
+    alsoRequest: 'Ardından ortaklık talebi gönder',
+    note: 'Eklenecek not',
+    saveUni: 'Üniversiteyi ekle',
+    saveUniReq: 'Ekle ve talebi gönder',
+    send: 'Talebi gönder',
+    confirmSend: 'Düğmeye basana kadar hiçbir şey eklenmez veya gönderilmez.',
   },
 };
 
@@ -144,8 +168,33 @@ export function ActionCard({
     else onDone(result, p);
   };
 
-  const Icon = p.kind === 'mou' ? FileText : p.kind === 'mobility' ? Plane : GraduationCap;
-  const heading = p.kind === 'mou' ? t.mou : p.kind === 'mobility' ? t.mobility : t.la;
+  const Icon = { mou: FileText, mobility: Plane, learning_agreement: GraduationCap, add_university: Building2, partner_request: Handshake }[p.kind];
+  const heading = { mou: t.mou, mobility: t.mobility, learning_agreement: t.la, add_university: t.addUni, partner_request: t.request }[p.kind];
+  const saveLabel =
+    p.kind === 'mou' ? t.saveMou
+    : p.kind === 'mobility' ? (p.mode === 'update' ? t.update : t.saveRecord)
+    : p.kind === 'add_university' ? (p.alsoRequest ? t.saveUniReq : t.saveUni)
+    : p.kind === 'partner_request' ? t.send
+    : t.saveLa;
+
+  const scopePicker = (scopes: string[]) => (
+    <div className="flex flex-wrap gap-1">
+      {MOU_SCOPES.map((s) => {
+        const on = scopes.includes(s.id);
+        return (
+          <button
+            key={s.id}
+            type="button"
+            disabled={locked}
+            onClick={() => update({ scopes: on ? scopes.filter((x) => x !== s.id) : [...scopes, s.id] } as Partial<OttoProposal>)}
+            className={cn('rounded-full px-2 py-0.5', on ? 'bg-primary text-primary-foreground' : 'bg-black/5 text-muted-foreground')}
+          >
+            {s[p.lang]}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   const partnerSelect = (value: string | null, key: 'partner' | 'host') => (
     <select disabled={locked} className={field} value={value ?? ''} onChange={(e) => pickPartner(e.target.value, key)}>
@@ -214,6 +263,56 @@ export function ActionCard({
               ))}
             </ol>
           </details>
+        </div>
+      )}
+
+      {p.kind === 'add_university' && (
+        <div className="space-y-2">
+          <label className="block">
+            <span className={label}>{t.uniName}</span>
+            <input disabled={locked} className={field} value={p.name} onChange={(e) => update({ name: e.target.value })} />
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <label>
+              <span className={label}>{t.country}</span>
+              <input disabled={locked} className={field} value={p.country} onChange={(e) => update({ country: e.target.value })} />
+            </label>
+            <label>
+              <span className={label}>{t.city}</span>
+              <input disabled={locked} className={field} value={p.city} onChange={(e) => update({ city: e.target.value })} />
+            </label>
+          </div>
+          <label className="block">
+            <span className={label}>{t.website}</span>
+            <input disabled={locked} className={field} placeholder="https://" value={p.website} onChange={(e) => update({ website: e.target.value })} />
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input disabled={locked} type="checkbox" checked={p.alsoRequest} onChange={(e) => update({ alsoRequest: e.target.checked })} />
+            {t.alsoRequest}
+          </label>
+          {p.alsoRequest && (
+            <div>
+              <span className={label}>{t.scopes}</span>
+              {scopePicker(p.scopes)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {p.kind === 'partner_request' && (
+        <div className="space-y-2">
+          <div>
+            <span className={label}>{t.partner}</span>
+            {partnerSelect(p.partnerId, 'partner')}
+          </div>
+          <div>
+            <span className={label}>{t.scopes}</span>
+            {scopePicker(p.scopes)}
+          </div>
+          <label className="block">
+            <span className={label}>{t.note}</span>
+            <textarea disabled={locked} rows={2} className={field} value={p.note} onChange={(e) => update({ note: e.target.value })} />
+          </label>
         </div>
       )}
 
@@ -330,9 +429,9 @@ export function ActionCard({
         <>
           <div className="mt-3 flex flex-wrap gap-1.5">
             <button type="button" disabled={saving} onClick={save} className="btn-liquid rounded-full px-3 py-1.5 font-semibold text-primary-foreground disabled:opacity-50">
-              {p.kind === 'mou' ? t.saveMou : p.kind === 'mobility' ? (p.mode === 'update' ? t.update : t.saveRecord) : t.saveLa}
+              {saveLabel}
             </button>
-            {p.kind !== 'mobility' && (
+            {(p.kind === 'mou' || p.kind === 'learning_agreement') && (
               <button
                 type="button"
                 onClick={() =>
@@ -350,7 +449,7 @@ export function ActionCard({
               {t.discard}
             </button>
           </div>
-          <p className="mt-1.5 text-[10.5px] text-muted-foreground">{t.confirmNote}</p>
+          <p className="mt-1.5 text-[10.5px] text-muted-foreground">{p.kind === 'add_university' || p.kind === 'partner_request' ? t.confirmSend : t.confirmNote}</p>
         </>
       )}
     </div>

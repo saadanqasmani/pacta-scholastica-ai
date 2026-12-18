@@ -3,12 +3,16 @@
  * IRIS, shown to the user as a card to check, edit and confirm. Nothing is
  * written until the user presses Save.
  *
- * Three actions:
+ * Actions:
  * - draft an MOU with a partner (saved as a draft MOU, editable later in
  *   MOU Management);
  * - add or update a mobility record (incoming or outgoing students);
  * - draft a learning agreement for a student going abroad (saved as a
- *   draft learning agreement, and downloadable as a Word document).
+ *   draft learning agreement, and downloadable as a Word document);
+ * - add a university to the IRIS network;
+ * - send a partnership request to a university (adding it first when it
+ *   is not in IRIS yet).
+ * Sending email is not built yet: Otto says so instead of pretending.
  *
  * The request is read with plain rules, so it works offline and does
  * the same thing every time. Anything it could not read is left for the
@@ -84,7 +88,32 @@ export interface LearningAgreementProposal {
   courses: CourseRow[];
 }
 
-export type OttoProposal = MouProposal | MobilityProposal | LearningAgreementProposal;
+export interface AddUniversityProposal {
+  kind: 'add_university';
+  lang: Lang;
+  homeId: string;
+  homeName: string;
+  name: string;
+  country: string;
+  city: string;
+  website: string;
+  /** Also send this university a partnership request once it is added. */
+  alsoRequest: boolean;
+  scopes: string[];
+}
+
+export interface PartnerRequestProposal {
+  kind: 'partner_request';
+  lang: Lang;
+  homeId: string;
+  homeName: string;
+  partnerId: string | null;
+  partnerName: string;
+  scopes: string[];
+  note: string;
+}
+
+export type OttoProposal = MouProposal | MobilityProposal | LearningAgreementProposal | AddUniversityProposal | PartnerRequestProposal;
 
 // ---------------------------------------------------------------------------
 // Detecting a request
@@ -108,7 +137,39 @@ export function detectAction(text: string): ActionKind | null {
   const directionWord = /\b(incoming|outgoing|coming in|going out|arriving|leaving|sent|sending|received|receiving)\b|gelen|giden/.test(q);
   if (studentsWord && directionWord && (LOG.test(q) || /^\s*\d+\s/.test(q))) return 'mobility';
   if (/\bmobility (record|entry|log)\b|hareketlilik kaydı/.test(q) && LOG.test(q)) return 'mobility';
+  if (PARTNER_ASK.test(q)) return 'partner_request';
+  if (/\b(add|register|create|put|include|onboard)\b|ekle|kaydet/.test(q) && UNI_WORD.test(q)) return 'add_university';
   return null;
+}
+
+const PARTNER_ASK =
+  /\b(partner (up )?with|partnership (with|request|proposal)|start a partnership|become partners|propose a partnership|send (a |them a )?partner(ship)? request|request a partnership|reach out to)\b|ortaklık (kur|teklif|talebi|isteği)|ortak ol/;
+const UNI_WORD = /\b(universit(y|ies|é|ät|à|ad)|college|institute|polytechnic|school of|academy|hochschule)\b|üniversite|enstitü/;
+
+/** Whether the message asks Otto to send an email (not built yet). */
+export function wantsEmail(text: string): boolean {
+  return /\b(e-?mail|mail (them|him|her|it)|send (them |him |her )?an? (e-?mail|mail))\b|e-?posta|mail at/i.test(text);
+}
+
+export function emailNote(lang: string): string {
+  return lang === 'tr'
+    ? 'e-posta gönderme özelliği şu an geliştirme aşamasında, o yüzden onu henüz yapamıyorum. hazır olunca buradan göndereceğim.'
+    : "sending email from IRIS is still in development, so I can't do that part yet. once it's ready I'll send it from right here.";
+}
+
+/** A university name the text mentions that IRIS does not know yet, e.g. "add Fetcher University in Germany". */
+function newUniversityFrom(text: string): { name: string; country: string } {
+  const after = text.match(
+    /(?:add|register|create|include|onboard|partner(?: up)? with|partnership with|reach out to|propose a partnership to|request to)\s+(?:the\s+)?(.+?)(?=\s*(?:,|;|\.|$|\band\b|\bthen\b|\bto (?:the |our )?(?:network|iris|partners|list)\b|\bin\s+[A-Z]|\bfrom\s+[A-Z]|\bas\b))/i
+  );
+  let name = (after?.[1] ?? '').trim();
+  if (!UNI_WORD.test(name.toLocaleLowerCase('en-US'))) {
+    const named = text.match(/((?:[A-ZÇĞİÖŞÜ][\p{L}.'’&-]*\s+){0,5}(?:University|College|Institute|Polytechnic|Academy|Hochschule|Üniversitesi)(?:\s+of(?:\s+[A-ZÇĞİÖŞÜ][\p{L}.'’-]*){1,4})?)/u);
+    name = named?.[1]?.trim() ?? '';
+  }
+  name = name.replace(/^(a|an|new)\s+/i, '').replace(/\s+(university|universities)\s*$/i, (m) => m).slice(0, 160);
+  const country = text.match(/\b(?:in|from|based in)\s+([A-ZÇĞİÖŞÜ][\p{L}-]+(?:\s+[A-ZÇĞİÖŞÜ][\p{L}-]+){0,2})/u)?.[1] ?? '';
+  return { name, country };
 }
 
 // ---------------------------------------------------------------------------
@@ -163,6 +224,53 @@ export async function buildProposal(
     return { error: lang === 'tr' ? 'önce sağ üstten bir kurum seçin, sonra hallederim.' : 'pick an institution at the top right first, then I can do that.' };
   }
   const partner = await partnerFrom(text, h.id);
+
+  if (kind === 'partner_request' && !partner) {
+    const fresh = newUniversityFrom(text);
+    // A university IRIS does not know yet: add it, then send the request.
+    if (fresh.name) kind = 'add_university';
+  }
+
+  if (kind === 'add_university' && partner) {
+    const fresh = newUniversityFrom(text);
+    const sameName = !fresh.name || fresh.name.toLocaleLowerCase('en-US') === partner.name.toLocaleLowerCase('en-US');
+    if (sameName) {
+      // Already in IRIS: nothing to add. Asked to partner too? Go straight to the request.
+      if (PARTNER_ASK.test(text.toLocaleLowerCase('en-US')) || /\bpartner\b|ortak/i.test(text)) kind = 'partner_request';
+      else
+        return {
+          error:
+            lang === 'tr'
+              ? `${partner.name} zaten IRIS’te, eklemeye gerek yok. isterseniz ortaklık talebi göndereyim.`
+              : `${partner.name} is already in IRIS, nothing to add. want me to send them a partnership request?`,
+        };
+    }
+  }
+
+  if (kind === 'partner_request') {
+    let scopes = MOU_SCOPES.filter((s) => s.words.test(text)).map((s) => s.id);
+    if (!scopes.length) scopes = ['student_exchange', 'faculty_exchange'];
+    return { kind, lang, homeId: h.id, homeName: h.name, partnerId: partner?.id ?? null, partnerName: partner?.name ?? '', scopes, note: '' };
+  }
+
+  if (kind === 'add_university') {
+    const fresh = newUniversityFrom(text);
+    const alsoRequest = PARTNER_ASK.test(text.toLocaleLowerCase('en-US')) || /\bpartner\b|ortak/i.test(text);
+    let scopes = MOU_SCOPES.filter((s) => s.words.test(text)).map((s) => s.id);
+    if (!scopes.length) scopes = ['student_exchange', 'faculty_exchange'];
+    return {
+      kind,
+      lang,
+      homeId: h.id,
+      homeName: h.name,
+      name: partner && !fresh.name ? partner.name : fresh.name,
+      country: fresh.country,
+      city: '',
+      website: '',
+      alsoRequest,
+      scopes,
+    };
+  }
 
   if (kind === 'mou') {
     let scopes = MOU_SCOPES.filter((s) => s.words.test(text)).map((s) => s.id);
@@ -391,7 +499,35 @@ export function validate(p: OttoProposal): string | null {
     if (!p.student.trim()) return tr ? 'Öğrencinin adını girin.' : "Enter the student's name.";
     if (!p.hostId) return tr ? 'Kabul eden kurumu seçin.' : 'Choose the receiving institution.';
   }
+  if (p.kind === 'add_university') {
+    if (p.name.trim().length < 3) return tr ? 'Üniversitenin adını girin.' : "Enter the university's name.";
+    if (!p.country.trim()) return tr ? 'Ülkeyi girin.' : 'Enter the country.';
+  }
+  if (p.kind === 'partner_request' && !p.partnerId) return tr ? 'Üniversiteyi seçin.' : 'Choose the university.';
   return null;
+}
+
+async function sendPartnerRequest(homeId: string, homeName: string, partnerId: string, partnerName: string, scopes: string[], note: string) {
+  const areas = scopes.map((id) => MOU_SCOPES.find((s) => s.id === id)?.en ?? id).join(', ');
+  const message = `Partnership request from ${homeName}.\n\nProposed cooperation areas: ${areas}${note.trim() ? `\n\n${note.trim()}` : ''}\n\nSent with Otto in IRIS.`;
+  const { error } = await supabase.from('partner_requests').insert({
+    from_university_id: homeId,
+    to_university_id: partnerId,
+    request_type: 'partnership',
+    subject: `Partnership proposal from ${homeName}`,
+    message,
+    priority: 'normal',
+    status: 'pending',
+  });
+  if (error) return false;
+  await supabase.from('partner_messages').insert({
+    from_university_id: homeId,
+    to_university_id: partnerId,
+    subject: `Partnership proposal from ${homeName}`,
+    message,
+  });
+  void partnerName;
+  return true;
 }
 
 export async function saveProposal(p: OttoProposal): Promise<SaveResult> {
@@ -432,6 +568,40 @@ export async function saveProposal(p: OttoProposal): Promise<SaveResult> {
     return { ok: true, message: tr ? 'Hareketlilik kaydı eklendi.' : 'Mobility record added.', link: '/mobility' };
   }
 
+  if (p.kind === 'add_university') {
+    const all = (await db.universities.toArray()) as Row[];
+    const same = all.find((u) => String(u.name).trim().toLocaleLowerCase('en-US') === p.name.trim().toLocaleLowerCase('en-US'));
+    let id = same ? String(same.id) : '';
+    if (!same) {
+      const { data, error } = await supabase
+        .from('universities')
+        .insert({ name: p.name.trim(), country: p.country.trim(), region: p.city.trim() || null, website: p.website.trim() || null })
+        .select()
+        .single();
+      if (error || !data) return { ok: false, message: tr ? 'Eklenemedi.' : 'Could not add it.' };
+      id = String((data as Row).id);
+    }
+    if (p.alsoRequest) {
+      const sent = await sendPartnerRequest(p.homeId, p.homeName, id, p.name, p.scopes, '');
+      if (!sent) return { ok: false, message: tr ? 'Eklendi ama ortaklık talebi gönderilemedi.' : 'Added, but the partnership request could not be sent.' };
+      return {
+        ok: true,
+        message: same
+          ? tr ? 'Zaten IRIS’teydi; ortaklık talebi gönderildi.' : 'It was already in IRIS; partnership request sent.'
+          : tr ? 'Üniversite eklendi ve ortaklık talebi gönderildi.' : 'University added and partnership request sent.',
+        link: '/partnerships',
+      };
+    }
+    if (same) return { ok: true, message: tr ? 'Bu üniversite zaten IRIS’te.' : 'That university is already in IRIS.', link: '/partners' };
+    return { ok: true, message: tr ? 'Üniversite IRIS’e eklendi.' : 'University added to IRIS.', link: '/partners' };
+  }
+
+  if (p.kind === 'partner_request') {
+    const sent = await sendPartnerRequest(p.homeId, p.homeName, p.partnerId!, p.partnerName, p.scopes, p.note);
+    if (!sent) return { ok: false, message: tr ? 'Gönderilemedi.' : 'Could not send it.' };
+    return { ok: true, message: tr ? 'Ortaklık talebi gönderildi.' : 'Partnership request sent.', link: '/partnerships' };
+  }
+
   const t = laTotals(p);
   const { error } = await supabase.from('learning_agreements').insert({
     application_id: null,
@@ -464,6 +634,19 @@ export function proposalIntro(p: OttoProposal): string {
         : `${p.partnerName}, ${p.year}, ${dir}: the record says ${p.existingCount}. update it to ${p.count ?? '?'}?`;
     }
     return tr ? `şu kaydı ekliyorum, doğru mu bakın:` : `here's the record I'd add. look right?`;
+  }
+  if (p.kind === 'add_university') {
+    if (p.alsoRequest) {
+      return tr
+        ? `${p.name || 'bu üniversite'} henüz IRIS’te yok. önce ekleyip sonra ortaklık talebini göndereyim mi? onay sizde.`
+        : `${p.name || 'that university'} isn't in IRIS yet. shall I add it and then send the partnership request? your call.`;
+    }
+    return tr ? `şu üniversiteyi ekleyeyim mi? bilgileri kontrol edin:` : `shall I add this university? check the details first:`;
+  }
+  if (p.kind === 'partner_request') {
+    return tr
+      ? `${p.partnerName || 'seçtiğiniz kurum'} için bir ortaklık talebi hazırladım. göndermeden önce bakın.`
+      : `partnership request${p.partnerName ? ` to ${p.partnerName}` : ''} is ready. have a look before I send it.`;
   }
   return tr
     ? `${p.student || 'öğrenci'} için öğrenim anlaşması taslağı hazır. dersleri kontrol edin, AKTS toplamı tutuyor mu bakın.`

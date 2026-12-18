@@ -229,7 +229,7 @@ export const TOUR_STEPS: TourStep[] = [
     id: 'ask',
     title: 'Ask Otto',
     body:
-      "Otto, the AI assistant: click Osman's face to chat. It talks in Dr. Osman Gültekin's style (sarcastic, the odd dad joke) and quietly draws on your live data, your Data Library and Osman's research. It is an AI, not Osman himself. Ask it to draft an MOU, log incoming or outgoing students, or draft a learning agreement, and it shows the draft for you to check and save. You can also run Otto on your own device: a one-time download of about 1 GB, after which it answers privately, even offline. With no connection it still understands the question and answers from your data. With your own account, your chat history is kept for you on every device you sign in on. Conversations with Otto are saved to train and improve it.",
+      "Otto, the AI assistant: click Osman's face to chat. It talks in Dr. Osman Gültekin's style (sarcastic, the odd dad joke) and quietly draws on your live data, your Data Library and Osman's research. It is an AI, not Osman himself. Ask it to draft an MOU, log incoming or outgoing students, draft a learning agreement, add a university to IRIS or send a partnership request, and it shows what it will do for you to check and confirm first. Sending email is still in development, and Otto says so. You can also run Otto on your own device: a one-time download of about 1 GB, after which it answers privately, even offline. With no connection it still understands the question and answers from your data. With your own account, your chat history is kept for you on every device you sign in on. Conversations with Otto are saved to train and improve it.",
     route: '/',
     targets: ['[data-tour="ask"]'],
   },

@@ -172,9 +172,24 @@ export function AskAI() {
     // Requests to draft or record something get a card to confirm, not an AI answer.
     const actions = await import('@/lib/ottoActions');
     const kind = actions.detectAction(question);
+    const email = actions.wantsEmail(question);
+    if (!kind && email) {
+      const content = actions.emailNote(language);
+      setMessages((prev) => {
+        const next = [...prev];
+        next[next.length - 1] = { role: 'assistant', content, source: 'engine' };
+        return next;
+      });
+      setBusy(false);
+      void import('@/lib/cloud').then(({ logOttoConversation }) =>
+        logOttoConversation({ question, reply: content, provider: 'otto-actions', intent: 'action:email', language, institution: selectedUniversity?.name })
+      );
+      return;
+    }
     if (kind) {
       const built = await actions.buildProposal(kind, question, selectedUniversity?.id ?? null, language);
-      const content = 'error' in built ? built.error : actions.proposalIntro(built);
+      const intro = 'error' in built ? built.error : actions.proposalIntro(built);
+      const content = email ? `${intro}\n\n${actions.emailNote(language)}` : intro;
       setMessages((prev) => {
         const next = [...prev];
         next[next.length - 1] = { role: 'assistant', content, source: 'engine', proposal: 'error' in built ? undefined : built };
