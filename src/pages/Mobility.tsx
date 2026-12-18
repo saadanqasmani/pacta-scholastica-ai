@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -36,6 +36,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { MobilityRecord, Department } from '@/types/database';
 import { StudentMobilityTracking } from '@/components/mobility/StudentMobilityTracking';
 import { LearningAgreementGenerator } from '@/components/mobility/LearningAgreementGenerator';
+import { PageHero, HeroStat, StatTile, NetworkMap, MiniDonut, SplitBar, MoreDetails } from '@/components/visual';
 
 interface MobilityRecordWithDetails extends MobilityRecord {
   partner_name?: string;
@@ -52,6 +53,7 @@ export default function Mobility() {
   const [programFilter, setProgramFilter] = useState<string>('all');
   const [directionFilter, setDirectionFilter] = useState<string>('all');
   const [yearFilter, setYearFilter] = useState<string>('all');
+  const [showAllRecords, setShowAllRecords] = useState(false);
 
   // Fetch mobility records
   const fetchMobilityData = async () => {
@@ -141,6 +143,29 @@ export default function Mobility() {
     uniquePartners: new Set(filteredRecords.map((r) => r.partner_university_id)).size,
   };
 
+  const mapPoints = useMemo(() => {
+    const byPartner = new Map<string, number>();
+    filteredRecords.forEach((r) => byPartner.set(r.partner_university_id, (byPartner.get(r.partner_university_id) ?? 0) + r.student_count));
+    return [...byPartner.entries()].flatMap(([id, weight]) => {
+      const u = universities.find((x) => x.id === id);
+      return u ? [{ id, name: u.name, country: u.country, weight, detail: `${weight} students` }] : [];
+    });
+  }, [filteredRecords, universities]);
+
+  const yearly = useMemo(() => {
+    const m = new Map<string, number>();
+    records.forEach((r) => m.set(r.academic_year, (m.get(r.academic_year) ?? 0) + r.student_count));
+    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, v]) => v);
+  }, [records]);
+
+  const totalStudents = stats.totalIncoming + stats.totalOutgoing;
+  const programSlices = [
+    { label: t('mobility.program.erasmus'), value: stats.erasmusCount, tone: 'blue' as const },
+    { label: t('mobility.program.bilateral'), value: stats.bilateralCount, tone: 'emerald' as const },
+    { label: t('mobility.program.exchange'), value: stats.exchangeCount, tone: 'amber' as const },
+    { label: t('mobility.program.jointDegree'), value: stats.jointDegreeCount, tone: 'violet' as const },
+  ];
+
   const getProgramBadgeVariant = (type: string) => {
     switch (type) {
       case 'erasmus':
@@ -187,11 +212,22 @@ export default function Mobility() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Page Header */}
-      <div className="space-y-2">
-        <h1 className="text-3xl font-semibold tracking-tight">{t('mobility.title')}</h1>
-        <p className="text-muted-foreground">{t('mobility.subtitle')}</p>
-      </div>
+      <PageHero
+        icon={Plane}
+        title={t('mobility.title')}
+        subtitle={<>Student exchange for <b className="text-foreground">{selectedUniversity.name}</b></>}
+        tone="sky"
+        actions={
+          <Button variant="outline" size="sm" onClick={fetchMobilityData} disabled={isLoading}>
+            {isLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <RefreshCw className="h-4 w-4 mr-2" />}
+            {t('common.refresh')}
+          </Button>
+        }
+      >
+        <HeroStat icon={GraduationCap} value={totalStudents} label="students" tone="sky" />
+        <HeroStat icon={Building2} value={stats.uniquePartners} label="partners" tone="emerald" />
+        <HeroStat icon={ClipboardList} value={academicYears.length} label="years" tone="violet" />
+      </PageHero>
 
       {/* Tabs Navigation */}
       <Tabs defaultValue="overview" className="space-y-6">
@@ -212,126 +248,40 @@ export default function Mobility() {
 
         {/* Overview Tab */}
         <TabsContent value="overview" className="space-y-6">
-          {/* Context Card */}
-          <Card className="border-l-4 border-l-primary">
-            <CardContent className="py-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <Plane className="h-5 w-5 text-primary" />
-                  <div>
-                    <p className="text-sm text-muted-foreground">{t('mobility.dataFor')}</p>
-                    <p className="font-semibold">{selectedUniversity.name}</p>
-                  </div>
-                </div>
-                <Button variant="outline" size="sm" onClick={fetchMobilityData} disabled={isLoading}>
-                  {isLoading ? (
-                    <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                  ) : (
-                    <RefreshCw className="h-4 w-4 mr-2" />
-                  )}
-                  {t('common.refresh')}
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:gap-4 xl:grid-cols-4">
+            <StatTile icon={ArrowDownLeft} label={t('mobility.incomingStudents')} value={stats.totalIncoming} tone="emerald"
+              ring={{ value: stats.totalIncoming, max: totalStudents || 1, title: 'Share of all students' }} hint="of all students" />
+            <StatTile icon={ArrowUpRight} label={t('mobility.outgoingStudents')} value={stats.totalOutgoing} tone="blue"
+              ring={{ value: stats.totalOutgoing, max: totalStudents || 1, title: 'Share of all students' }} hint="of all students" />
+            <StatTile icon={Building2} label={t('mobility.partnerUniversities')} value={stats.uniquePartners} tone="violet" hint="sending or hosting" />
+            <StatTile icon={GraduationCap} label={t('mobility.activePrograms')} value={stats.activePrograms} tone="amber"
+              spark={yearly.length > 1 ? yearly : undefined} hint={`${stats.completedPrograms} completed`} />
+          </div>
 
-          {/* Statistics Cards */}
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <Card>
-              <CardContent className="pt-6">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-green-500/10">
-                    <ArrowDownLeft className="h-5 w-5 text-green-600" />
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">{t('mobility.incomingStudents')}</p>
-                    <p className="text-2xl font-bold">{stats.totalIncoming}</p>
-                  </div>
-                </div>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <Card className="min-w-0 lg:col-span-2">
+              <CardContent className="p-4">
+                <p className="mb-2 flex items-center gap-2 text-sm font-semibold"><Plane className="h-4 w-4 text-sky-600" />Mobility map</p>
+                <NetworkMap points={mapPoints} homeCountry={selectedUniversity.country} homeLabel={selectedUniversity.name} height={300} tone="sky"
+                  emptyText={t('mobility.noRecords')} />
               </CardContent>
             </Card>
-
-            <Card>
-              <CardContent className="pt-6">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-500/10">
-                    <ArrowUpRight className="h-5 w-5 text-blue-600" />
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">{t('mobility.outgoingStudents')}</p>
-                    <p className="text-2xl font-bold">{stats.totalOutgoing}</p>
-                  </div>
+            <Card className="min-w-0">
+              <CardContent className="space-y-5 p-4">
+                <div>
+                  <p className="mb-3 text-sm font-semibold">{t('mobility.programDistribution')}</p>
+                  <MiniDonut data={programSlices} center={totalStudents} centerLabel={t('common.students')} />
                 </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent className="pt-6">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-                    <Building2 className="h-5 w-5 text-primary" />
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">{t('mobility.partnerUniversities')}</p>
-                    <p className="text-2xl font-bold">{stats.uniquePartners}</p>
-                  </div>
+                <div>
+                  <p className="mb-2 text-sm font-semibold">In and out</p>
+                  <SplitBar left={stats.totalIncoming} right={stats.totalOutgoing} leftLabel={t('mobility.incoming')} rightLabel={t('mobility.outgoing')} leftTone="emerald" rightTone="blue" />
                 </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent className="pt-6">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-500/10">
-                    <GraduationCap className="h-5 w-5 text-amber-600" />
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">{t('mobility.activePrograms')}</p>
-                    <p className="text-2xl font-bold">{stats.activePrograms}</p>
-                  </div>
-                </div>
+                <MoreDetails>
+                  Pins are sized by the number of students exchanged with each partner. The filters below change the map, the chart and the table together.
+                </MoreDetails>
               </CardContent>
             </Card>
           </div>
-
-          {/* Program Type Breakdown */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">{t('mobility.programDistribution')}</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-                <div className="rounded-lg border p-4 text-center">
-                  <Badge variant="default" className="mb-2">
-                    {t('mobility.program.erasmus')}
-                  </Badge>
-                  <p className="text-2xl font-bold">{stats.erasmusCount}</p>
-                  <p className="text-xs text-muted-foreground">{t('common.students')}</p>
-                </div>
-                <div className="rounded-lg border p-4 text-center">
-                  <Badge variant="secondary" className="mb-2">
-                    {t('mobility.program.bilateral')}
-                  </Badge>
-                  <p className="text-2xl font-bold">{stats.bilateralCount}</p>
-                  <p className="text-xs text-muted-foreground">{t('common.students')}</p>
-                </div>
-                <div className="rounded-lg border p-4 text-center">
-                  <Badge variant="outline" className="mb-2">
-                    {t('mobility.program.exchange')}
-                  </Badge>
-                  <p className="text-2xl font-bold">{stats.exchangeCount}</p>
-                  <p className="text-xs text-muted-foreground">{t('common.students')}</p>
-                </div>
-                <div className="rounded-lg border p-4 text-center">
-                  <Badge variant="destructive" className="mb-2">
-                    {t('mobility.program.jointDegree')}
-                  </Badge>
-                  <p className="text-2xl font-bold">{stats.jointDegreeCount}</p>
-                  <p className="text-xs text-muted-foreground">{t('common.students')}</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
 
           {/* Filters */}
           <div className="flex flex-wrap items-center gap-3">
@@ -407,7 +357,7 @@ export default function Mobility() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {filteredRecords.map((record) => {
+                      {(showAllRecords ? filteredRecords : filteredRecords.slice(0, 10)).map((record) => {
                         const partner = universities.find((u) => u.id === record.partner_university_id);
                         return (
                           <TableRow key={record.id}>
@@ -454,6 +404,13 @@ export default function Mobility() {
                       })}
                     </TableBody>
                   </Table>
+                  {filteredRecords.length > 10 && (
+                    <div className="pt-3 text-center">
+                      <Button variant="ghost" size="sm" onClick={() => setShowAllRecords((v) => !v)}>
+                        {showAllRecords ? 'Show fewer' : `Show all ${filteredRecords.length} records`}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="flex h-32 flex-col items-center justify-center text-muted-foreground">

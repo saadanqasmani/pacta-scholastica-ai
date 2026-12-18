@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Calculator, Gauge, History, Trash2, FlaskConical, ArrowRight, Building2, TrendingDown, FileDown } from 'lucide-react';
 import { toast } from 'sonner';
+import { PageHero, HeroStat, ProgressRing, MoreDetails } from '@/components/visual';
 import { useUniversity } from '@/contexts/UniversityContext';
 import { db, newId } from '@/lib/localdb';
 import {
@@ -202,6 +203,8 @@ export default function Diagnostics() {
     }
   };
 
+  const latest = result ?? history[0]?.result ?? null;
+
   const loadExample = () => {
     setInputs(INSTITUTION_A_EXAMPLE);
     toast.info('Loaded the worked example from the research paper (Institution A).');
@@ -209,25 +212,36 @@ export default function Diagnostics() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold flex items-center gap-2">
-          <Gauge className="h-7 w-7 text-primary" />
-          IMG/IPI Diagnostics
-        </h1>
-        <p className="text-muted-foreground">
-          Measure your institution's internationalization gap (IMG) and its capacity to respond (IPI) —
-          the 17-item institutional checklist from the research framework.
-        </p>
-      </div>
+      <PageHero
+        icon={Gauge}
+        title="IMG/IPI Diagnostics"
+        subtitle={selectedUniversity ? <>Assessing <b className="text-foreground">{selectedUniversity.name}</b></> : 'Measure your internationalization gap and capacity.'}
+        tone="violet"
+      >
+        <HeroStat icon={History} value={history.length} label="assessments saved" tone="violet" />
+      </PageHero>
 
-      {selectedUniversity && (
-        <Card className="border-l-4 border-l-primary">
-          <CardContent className="py-3 flex items-center gap-2 text-sm">
-            <Building2 className="h-4 w-4 text-primary" />
-            Assessing: <span className="font-medium">{selectedUniversity.name}</span>
-          </CardContent>
-        </Card>
+      {latest && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="glass flex items-center gap-3 rounded-2xl p-4">
+            <ProgressRing value={latest.img} max={1} size={64} stroke={7} tone="rose" label={latest.img.toFixed(2)} title="IMG, lower is better" />
+            <div className="min-w-0"><p className="text-sm text-muted-foreground">Gap (IMG)</p><p className="font-semibold">{latest.imgBand}</p><p className="text-xs text-muted-foreground">lower is better</p></div>
+          </div>
+          <div className="glass flex items-center gap-3 rounded-2xl p-4">
+            <ProgressRing value={latest.ipi} max={1} size={64} stroke={7} tone="emerald" label={latest.ipi.toFixed(2)} title="IPI, higher is better" />
+            <div className="min-w-0"><p className="text-sm text-muted-foreground">Capacity (IPI)</p><p className="font-semibold">{latest.ipiBand}</p><p className="text-xs text-muted-foreground">higher is better</p></div>
+          </div>
+          <div className="glass flex items-center gap-3 rounded-2xl p-4">
+            <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-violet-100"><Gauge className="h-7 w-7 text-violet-700" /></span>
+            <div className="min-w-0"><p className="text-sm text-muted-foreground">Profile</p><p className="truncate font-semibold" title={latest.profile.title}>{latest.profile.title}</p><p className="text-xs text-muted-foreground">latest assessment</p></div>
+          </div>
+        </div>
       )}
+
+      <MoreDetails label="What IMG and IPI measure">
+        IMG measures the internationalization gap (information asymmetry, workflow fragmentation and digital infrastructure).
+        IPI measures the capacity to respond (leadership commitment and faculty readiness). The 17-item checklist comes from the research framework.
+      </MoreDetails>
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>

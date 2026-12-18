@@ -1,5 +1,5 @@
 /**
- * Data Library — local document ingestion and search. No AI involved.
+ * Data Library: local document ingestion and search.
  *
  * Files uploaded by the user are parsed to plain text in the browser
  * (PDF via pdfjs, Word via mammoth, plus txt/md/csv/json natively),
@@ -20,6 +20,13 @@ export interface LibraryDocument {
   university_id: string | null; // linked university profile, if any
   chunk_count: number;
   created_at: string;
+  /** 'iris-research' for papers bundled with IRIS; absent for uploads. */
+  source?: string;
+  /** For bundled papers: whether the full text or only the citation is held. */
+  access?: 'full-text' | 'citation';
+  /** For bundled papers: where to read the paper. */
+  link?: string | null;
+  link_label?: string;
 }
 
 export interface LibraryChunk {
@@ -166,7 +173,7 @@ export async function listDocuments(): Promise<LibraryDocument[]> {
 let index: MiniSearch | null = null;
 let indexedDocTitles = new Map<string, string>();
 
-function invalidateIndex() {
+export function invalidateIndex() {
   index = null;
 }
 

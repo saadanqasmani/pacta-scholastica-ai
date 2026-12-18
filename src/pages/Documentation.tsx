@@ -1,3 +1,4 @@
+import { PageHero, HeroStat } from '@/components/visual';
 import { useState, useEffect } from 'react';
 import { useUniversity } from '@/contexts/UniversityContext';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -124,13 +125,14 @@ export default function Documentation() {
   }
 
   return (
-    <div className="container py-6 space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 className="text-2xl font-bold text-foreground">{t('docs.title')}</h1><p className="text-muted-foreground">{t('docs.subtitle')}</p></div>
-      </div>
+    <div className="space-y-6">
+      <PageHero icon={FileText} title={t('docs.title')} subtitle={t('docs.subtitle')} tone="sky">
+        <HeroStat icon={Globe} value={COUNTRIES.length} label="countries covered" tone="sky" />
+        <HeroStat icon={FileCheck} value={STAGES.length} label="student stages" tone="emerald" />
+      </PageHero>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className="grid w-full max-w-4xl grid-cols-5">
+        <TabsList className="h-auto w-full max-w-4xl flex-wrap justify-start">
           <TabsTrigger value="admission-guidelines" className="flex items-center gap-2"><Scale className="h-4 w-4" />{t('docs.admissionGuidelines')}</TabsTrigger>
           <TabsTrigger value="requirements" className="flex items-center gap-2"><FileCheck className="h-4 w-4" />{t('docs.requirementsChecker')}</TabsTrigger>
           <TabsTrigger value="country-rules" className="flex items-center gap-2"><Globe className="h-4 w-4" />{t('docs.countryRules')}</TabsTrigger>

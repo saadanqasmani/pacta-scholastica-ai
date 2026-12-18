@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Sparkles, ArrowUp, X, RotateCcw, Building2, WifiOff, Cpu, Cloud } from 'lucide-react';
+import { ArrowUp, X, RotateCcw, Building2, WifiOff, Cloud } from 'lucide-react';
 import { useUniversity } from '@/contexts/UniversityContext';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { askIris, getAIConfig, type AskIrisSource } from '@/lib/aiService';
-import { CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL } from '@/lib/claudeClient';
+import { askIris, type AskIrisSource } from '@/lib/aiService';
 import { cn } from '@/lib/utils';
+import { OTTO, ottoStyle } from '@/lib/otto';
+import { DeviceModelCard } from '@/components/ai/DeviceModelCard';
+import { ActionCard } from '@/components/ai/ActionCard';
+import type { OttoProposal, SaveResult } from '@/lib/ottoActions';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -12,49 +15,58 @@ interface Message {
   source?: AskIrisSource;
   notice?: string;
   streaming?: boolean;
+  /** A change Otto proposes, shown as a card to confirm. */
+  proposal?: OttoProposal;
+  done?: SaveResult | 'discarded';
 }
 
 const COPY = {
   en: {
-    title: 'Ask IRIS',
-    hello: 'What would you like to know?',
-    sub: 'IRIS answers from your institution’s live data, its IMG/IPI diagnosis and the Data Library.',
-    placeholder: 'Ask IRIS anything…',
+    title: 'Ask Otto',
+    tag: "AI assistant in Dr. Osman Gültekin's style. Not Osman himself.",
+    trainNote: 'Your conversations with Otto are saved and used to train and improve Otto.',
+    hello: 'oof ya, hey. what are we fixing today?',
+    sub: 'Ask me anything: partnerships, students, your IMG/IPI, or international education in general.',
+    placeholder: 'Message Otto…',
     thinking: 'Thinking',
     suggestions: [
-      'What should we prioritize this year, and why?',
-      'Which universities should we approach as new partners?',
-      'Summarize our IMG/IPI diagnosis in plain words.',
-      'What does the literature say about using recruitment agents?',
+      'How does Harvard compare with Koç?',
+      'Which partnerships are about to slip, and why?',
+      'Who should we partner with next?',
+      'Explain our IMG and IPI in plain words.',
     ],
     clear: 'New conversation',
   },
   tr: {
-    title: "IRIS'e Sor",
-    hello: 'Ne öğrenmek istersiniz?',
-    sub: 'IRIS, kurumunuzun canlı verilerinden, IMG/IPI tanısından ve Veri Kütüphanesi’nden yanıt verir.',
-    placeholder: 'IRIS’e bir şey sorun…',
+    title: "Otto'ya Sor",
+    tag: "Dr. Osman Gültekin'in üslubunda bir yapay zekâ asistanı. Osman'ın kendisi değil.",
+    trainNote: "Otto ile konuşmalarınız kaydedilir ve Otto'yu eğitmek ve geliştirmek için kullanılır.",
+    hello: 'oof ya, selam. bugün neyi düzeltiyoruz?',
+    sub: 'Ortaklıklar, öğrenciler, IMG/IPI ya da genel olarak uluslararası eğitim: ne isterseniz sorun.',
+    placeholder: "Otto'ya yazın…",
     thinking: 'Düşünüyor',
     suggestions: [
-      'Bu yıl neye öncelik vermeliyiz ve neden?',
-      'Hangi üniversitelere yeni ortak olarak yaklaşmalıyız?',
-      'IMG/IPI tanımızı sade bir dille özetle.',
-      'Literatür, işe alım acenteleri hakkında ne söylüyor?',
+      "Harvard, Koç ile nasıl karşılaştırılır?",
+      'Hangi ortaklıklar zayıflamak üzere ve neden?',
+      'Sıradaki ortağımız kim olmalı?',
+      'IMG ve IPI değerlerimizi sade bir dille açıkla.',
     ],
     clear: 'Yeni sohbet',
   },
 };
 
-function sourceLabel(source?: AskIrisSource): { text: string; icon: typeof Cloud } | null {
+/** Otto's face (Dr. Osman Gültekin's illustrated portrait). */
+function OttoFace({ className }: { className?: string }) {
+  return <img src={OTTO.avatar} alt="" draggable={false} className={cn('rounded-full bg-white object-cover', className)} />;
+}
+
+function sourceLabel(source?: AskIrisSource, language?: string): { text: string; icon: typeof Cloud } | null {
   if (!source) return null;
-  if (source === 'claude') {
-    const id = getAIConfig().model || DEFAULT_CLAUDE_MODEL;
-    const name = CLAUDE_MODELS.find((m) => m.id === id)?.label.split(' —')[0] ?? 'Claude';
-    return { text: name, icon: Cloud };
-  }
-  if (source === 'cloud') return { text: 'Cloud AI', icon: Cloud };
-  if (source === 'local-llm') return { text: 'IRIS Local AI · offline', icon: Cpu };
-  return { text: 'IRIS engine · offline', icon: WifiOff };
+  // Users see only whether Otto answered online or offline. Which model or
+  // service wrote the answer stays internal (it is logged, never shown).
+  const tr = language === 'tr';
+  if (source === 'claude' || source === 'cloud') return { text: tr ? 'Çevrimiçi' : 'Online', icon: Cloud };
+  return { text: tr ? 'Çevrimdışı' : 'Offline', icon: WifiOff };
 }
 
 /** Render an answer: paragraphs, "- " / "•" / "1." lists, faded footnotes. */
@@ -122,6 +134,24 @@ export function AskAI() {
     ]);
     setBusy(true);
 
+    // Requests to draft or record something get a card to confirm, not an AI answer.
+    const actions = await import('@/lib/ottoActions');
+    const kind = actions.detectAction(question);
+    if (kind) {
+      const built = await actions.buildProposal(kind, question, selectedUniversity?.id ?? null, language);
+      const content = 'error' in built ? built.error : actions.proposalIntro(built);
+      setMessages((prev) => {
+        const next = [...prev];
+        next[next.length - 1] = { role: 'assistant', content, source: 'engine', proposal: 'error' in built ? undefined : built };
+        return next;
+      });
+      setBusy(false);
+      void import('@/lib/cloud').then(({ logOttoConversation }) =>
+        logOttoConversation({ question, reply: content, provider: 'otto-actions', intent: `action:${kind}`, language, institution: selectedUniversity?.name })
+      );
+      return;
+    }
+
     const result = await askIris(
       {
         message: question,
@@ -150,7 +180,30 @@ export function AskAI() {
       return next;
     });
     setBusy(false);
+    void import('@/lib/cloud').then(({ logOttoConversation }) =>
+      logOttoConversation({
+        question,
+        reply: ottoStyle(result.response),
+        provider: result.provider ?? result.source,
+        intent: result.intent,
+        language,
+        institution: selectedUniversity?.name,
+      })
+    );
   };
+
+  // The search palette (and anything else) can open Ask Otto with a question.
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(() => {
+    const onAsk = (e: Event) => {
+      const question = (e as CustomEvent<{ question?: string }>).detail?.question;
+      setIsOpen(true);
+      if (question) void sendRef.current(question);
+    };
+    window.addEventListener('iris:ask', onAsk);
+    return () => window.removeEventListener('iris:ask', onAsk);
+  }, []);
 
   return (
     <>
@@ -159,15 +212,18 @@ export function AskAI() {
         type="button"
         onClick={() => setIsOpen(true)}
         aria-label={copy.title}
+        data-tour="ask"
         className={cn(
           'fixed right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full text-white transition-all active:scale-95',
           'bottom-[calc(env(safe-area-inset-bottom,0px)+6rem)] lg:bottom-6 lg:right-6',
-          'bg-gradient-to-br from-primary via-blue-500 to-violet-500',
-          'shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_10px_30px_-8px_hsl(var(--primary)/0.75)]',
+          'bg-gradient-to-br from-primary via-blue-500 to-violet-500 p-[3px] hover:scale-105',
+          'shadow-[0_10px_30px_-8px_hsl(var(--primary)/0.75)]',
           isOpen && 'pointer-events-none scale-75 opacity-0'
         )}
+        title={copy.title}
       >
-        <Sparkles className="h-6 w-6" />
+        <OttoFace className="h-full w-full" />
+        <span className="absolute -bottom-0.5 -right-0.5 rounded-full bg-primary px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-white ring-2 ring-white">AI</span>
       </button>
 
       {isOpen && (
@@ -182,11 +238,15 @@ export function AskAI() {
         >
           {/* Header */}
           <div className="flex items-center gap-3 px-4 pb-2 pt-4">
-            <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-primary via-blue-500 to-violet-500 text-white">
-              <Sparkles className="h-[18px] w-[18px]" />
+            <span className="h-10 w-10 shrink-0 rounded-full bg-gradient-to-br from-primary via-blue-500 to-violet-500 p-[2px]">
+              <OttoFace className="h-full w-full" />
             </span>
             <div className="min-w-0 flex-1">
-              <div className="font-semibold leading-tight">{copy.title}</div>
+              <div className="flex items-center gap-1.5 font-semibold leading-tight">
+                {copy.title}
+                <span className="rounded-full bg-primary/10 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-primary">AI</span>
+              </div>
+              <div className="truncate text-[11px] text-muted-foreground" title={copy.tag}>{copy.tag}</div>
               {selectedUniversity && (
                 <div className="flex items-center gap-1 truncate text-xs text-muted-foreground">
                   <Building2 className="h-3 w-3 shrink-0" />
@@ -224,6 +284,7 @@ export function AskAI() {
                   <div className="text-xl font-semibold tracking-tight">{copy.hello}</div>
                   <p className="mt-1 text-sm text-muted-foreground">{copy.sub}</p>
                 </div>
+                <DeviceModelCard language={language} />
                 <div className="grid gap-2">
                   {copy.suggestions.map((s) => (
                     <button
@@ -249,10 +310,12 @@ export function AskAI() {
                       </div>
                     );
                   }
-                  const label = sourceLabel(m.source);
+                  const label = sourceLabel(m.source, language);
                   return (
                     <div key={i} className="flex flex-col items-start gap-1">
-                      <div className="glass max-w-[92%] rounded-[20px] rounded-bl-md px-4 py-3 text-sm leading-relaxed">
+                      <div className="flex max-w-full items-end gap-2">
+                      <OttoFace className="mb-0.5 h-7 w-7 shrink-0 ring-1 ring-black/5" />
+                      <div className="glass max-w-[calc(92%-2.25rem)] rounded-[20px] rounded-bl-md px-4 py-3 text-sm leading-relaxed">
                         {m.streaming && !m.content ? (
                           <span className="flex items-center gap-2 text-muted-foreground">
                             {copy.thinking}
@@ -268,22 +331,32 @@ export function AskAI() {
                           </span>
                         ) : (
                           <>
-                            <Answer text={m.content} />
+                            <Answer text={ottoStyle(m.content)} />
                             {m.streaming && (
                               <span className="ml-0.5 inline-block h-4 w-[2px] translate-y-0.5 animate-pulse bg-primary" />
                             )}
                           </>
                         )}
                       </div>
-                      {label && (
-                        <div className="flex items-center gap-1 px-2 text-[11px] text-muted-foreground">
+                      </div>
+                      {m.proposal && (
+                        <div className="w-full pl-9">
+                          <ActionCard
+                            proposal={m.proposal}
+                            done={m.done}
+                            onDone={(result, final) =>
+                              setMessages((prev) => prev.map((x, j) => (j === i ? { ...x, proposal: final, done: result } : x)))
+                            }
+                          />
+                        </div>
+                      )}
+                      {label && !m.proposal && (
+                        <div className="flex items-center gap-1 pl-11 pr-2 text-[11px] text-muted-foreground">
                           <label.icon className="h-3 w-3" />
                           {label.text}
                         </div>
                       )}
-                      {m.notice && (
-                        <div className="px-2 text-[11px] text-amber-600 dark:text-amber-400">{m.notice}</div>
-                      )}
+
                     </div>
                   );
                 })}
@@ -293,6 +366,7 @@ export function AskAI() {
 
           {/* Composer */}
           <div className="p-3">
+            {messages.length > 0 && <DeviceModelCard language={language} compact />}
             <div className="glass-pill flex items-end gap-2 rounded-[24px] p-1.5 pl-4">
               <textarea
                 ref={inputRef}
@@ -322,6 +396,7 @@ export function AskAI() {
                 <ArrowUp className="h-5 w-5" />
               </button>
             </div>
+            <p className="px-3 pt-1.5 text-center text-[10.5px] leading-snug text-muted-foreground">{copy.trainNote}</p>
           </div>
         </div>
       )}

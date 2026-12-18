@@ -15,11 +15,17 @@ import {
   Loader2,
   HelpCircle,
   Building2,
+  Sparkles,
+  ExternalLink,
+  GraduationCap,
 } from 'lucide-react';
+import { ensureSeeded } from '@/lib/localdb';
+import { RESEARCH_PAPERS } from '@/data/researchLibrary';
 import { toast } from 'sonner';
 import { useUniversity } from '@/contexts/UniversityContext';
 import { ShelvesPanel } from '@/components/library/ShelvesPanel';
 import { BookMarked } from 'lucide-react';
+import { PageHero, HeroStat, MiniDonut, MoreDetails } from '@/components/visual';
 import {
   ingestFile,
   listDocuments,
@@ -69,7 +75,12 @@ export default function DataLibrary() {
   const [searching, setSearching] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const refresh = async () => setDocuments(await listDocuments());
+  const refresh = async () => {
+    // The research collection is seeded on first run; wait for it so the
+    // list is complete on a fresh browser.
+    await ensureSeeded().catch(() => undefined);
+    setDocuments(await listDocuments());
+  };
 
   useEffect(() => {
     refresh();
@@ -107,20 +118,76 @@ export default function DataLibrary() {
     }
   };
 
+  const typeSlices = (() => {
+    const m = new Map<string, number>();
+    documents.forEach((d) => {
+      const k = d.source === 'iris-research' ? 'Research papers' : d.id.startsWith('lit-') ? 'Literature' : 'Your uploads';
+      m.set(k, (m.get(k) ?? 0) + 1);
+    });
+    const tones = { 'Research papers': 'violet', Literature: 'blue', 'Your uploads': 'emerald' } as const;
+    return [...m.entries()].map(([label, value]) => ({ label, value, tone: tones[label as keyof typeof tones] }));
+  })();
+
   const universityName = (id: string | null) =>
     id ? universities.find((u) => u.id === id)?.name ?? 'Unknown university' : null;
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold flex items-center gap-2">
-          <Library className="h-7 w-7 text-primary" />
-          Data Library
-        </h1>
-        <p className="text-muted-foreground">
-          Your institutional knowledge repository. Upload documents and ask questions — answers are
-          retrieved directly from your files by a local search engine. Works fully offline, no AI involved.
-        </p>
+      <PageHero icon={Library} title="Data Library" subtitle="Your institution's knowledge. Everything here feeds Otto, the AI assistant." tone="blue">
+        <HeroStat icon={FileText} value={documents.length} label="documents" tone="blue" />
+        <HeroStat icon={GraduationCap} value={RESEARCH_PAPERS.length} label="research papers" tone="violet" />
+      </PageHero>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Card className="min-w-0 border-primary/30 bg-primary/5">
+          <CardContent className="space-y-2 pt-6 text-sm">
+            <div className="flex items-center gap-2">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10"><Sparkles className="h-5 w-5 text-primary" /></span>
+              <p className="font-semibold text-foreground">Your uploads power the AI's answers</p>
+            </div>
+            <p className="text-muted-foreground">Otto, the AI assistant, reads the most relevant passages in your files and uses them as background for its answers.</p>
+            <MoreDetails label="What to upload">
+              <div className="flex flex-wrap gap-1.5">
+                {['Research papers', 'Your university\'s statistics', 'National statistics', 'Partner agreements and MOUs', 'Strategy and policy documents', 'Mobility and recruitment reports'].map((x) => (
+                  <Badge key={x} variant="secondary" className="font-normal">{x}</Badge>
+                ))}
+              </div>
+              <p className="mt-2 text-xs">Files are stored in this browser. Only the few passages that match a question are sent to the AI with it.</p>
+            </MoreDetails>
+          </CardContent>
+        </Card>
+
+        <Card className="min-w-0">
+          <CardContent className="space-y-2 pt-6 text-sm">
+            <div className="flex items-center gap-2">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-100"><GraduationCap className="h-5 w-5 text-violet-700" /></span>
+              <p className="font-semibold text-foreground">Research collection</p>
+            </div>
+            <p className="text-muted-foreground">
+              {RESEARCH_PAPERS.length} research papers are used to answer any concerns that come up in running university
+              operations. Each university can add its own documents too.
+            </p>
+            <MoreDetails>
+              <p>
+                Alongside its literature on internationalization, the collection holds our own research on international
+                students and well-cited studies on education economics, the law and regulation of recruitment agents and visas,
+                and recruitment strategy. IRIS names the paper it draws on. Your own policies, agreements, statistics and
+                reports are used the same way, alongside these papers.
+              </p>
+              <p className="mt-2 text-xs">
+                No copyrighted full text is reproduced. Each paper is held as its citation, abstract and a link to the original.
+                Working papers are marked as unpublished.
+              </p>
+            </MoreDetails>
+          </CardContent>
+        </Card>
+
+        <Card className="min-w-0">
+          <CardContent className="pt-6">
+            <p className="mb-3 text-sm font-semibold">What the library holds</p>
+            <MiniDonut data={typeSlices} center={documents.length} centerLabel="documents" />
+          </CardContent>
+        </Card>
       </div>
 
       <Tabs defaultValue="ask">
@@ -212,8 +279,8 @@ export default function DataLibrary() {
             <CardHeader>
               <CardTitle>Upload documents</CardTitle>
               <CardDescription>
-                PDF, Word (.docx), text, Markdown, CSV, JSON or HTML. Files are parsed and indexed locally —
-                nothing leaves your computer.
+                PDF, Word (.docx), text, Markdown, CSV, JSON or HTML. Files are indexed in this browser and
+                feed Otto, the AI assistant: research papers, institutional and national statistics, agreements and reports.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -266,8 +333,19 @@ export default function DataLibrary() {
                     <p className="font-medium truncate">{doc.title}</p>
                     <p className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
                       <Badge variant="outline">{doc.filetype}</Badge>
-                      {formatSize(doc.size)} · {doc.chunk_count} passages ·{' '}
-                      {new Date(doc.created_at).toLocaleDateString()}
+                      {doc.source === 'iris-research' && (
+                        <Badge variant="secondary" className="font-normal">
+                          {doc.access === 'full-text' ? 'Full text' : 'Citation and abstract'}
+                        </Badge>
+                      )}
+                      {doc.source === 'iris-research' ? (
+                        <>{doc.chunk_count} passages</>
+                      ) : (
+                        <>
+                          {formatSize(doc.size)} · {doc.chunk_count} passages ·{' '}
+                          {new Date(doc.created_at).toLocaleDateString()}
+                        </>
+                      )}
                       {doc.university_id && (
                         <span className="flex items-center gap-1">
                           <Building2 className="h-3 w-3" /> {universityName(doc.university_id)}
@@ -276,13 +354,29 @@ export default function DataLibrary() {
                     </p>
                   </div>
                   <div className="flex gap-1 shrink-0">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => downloadOriginal(doc).catch((e) => toast.error(e.message))}
-                    >
-                      <Download className="h-4 w-4" />
-                    </Button>
+                    {doc.source === 'iris-research' ? (
+                      doc.link ? (
+                        <Button variant="ghost" size="sm" asChild>
+                          <a
+                            href={doc.link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Open the paper: ${doc.link_label ?? doc.title}`}
+                            title={doc.link_label ?? 'Open the paper'}
+                          >
+                            <ExternalLink className="h-4 w-4" />
+                          </a>
+                        </Button>
+                      ) : null
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => downloadOriginal(doc).catch((e) => toast.error(e.message))}
+                      >
+                        <Download className="h-4 w-4" />
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="sm"

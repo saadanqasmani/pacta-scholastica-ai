@@ -182,7 +182,7 @@ function ShelfDetail({
                 )}
                 {it.kind === 'document' && (
                   <div className="mt-0.5 text-xs text-muted-foreground">
-                    In the Data Library{doc ? ` · ${doc.filetype}` : ''} — searchable by Ask IRIS
+                    In the Data Library{doc ? ` · ${doc.filetype}` : ''} — known to Otto
                   </div>
                 )}
               </div>

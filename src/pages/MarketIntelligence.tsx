@@ -8,6 +8,7 @@ import { useUniversity } from '@/contexts/UniversityContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+import { PageHero, HeroStat, StatTile, NetworkMap, ProgressRing, MiniDonut, MoreDetails, type Tone } from '@/components/visual';
 import {
   TrendingUp, TrendingDown, AlertTriangle, CheckCircle, PauseCircle, XCircle,
   Globe, Users, Target, BarChart3, RefreshCw, Sparkles,
@@ -110,6 +111,15 @@ export default function MarketIntelligence() {
     }
   };
 
+  const ACTION_TONE: Record<MarketRecommendation['action'], Tone> = { scale: 'emerald', pause: 'amber', exit: 'rose' };
+  const marketPoints = (analysis?.recommendations ?? []).map((r) => {
+    const m = analysis?.markets.find((x) => x.country === r.country);
+    return { id: r.country, name: r.country, country: r.country, weight: m?.applications ?? 1, tone: ACTION_TONE[r.action], detail: `${r.action} · ${r.confidence}% confidence` };
+  });
+  const actionSlices = (['scale', 'pause', 'exit'] as const).map((a) => ({
+    label: a[0].toUpperCase() + a.slice(1), tone: ACTION_TONE[a], value: (analysis?.recommendations ?? []).filter((r) => r.action === a).length,
+  })).filter((d) => d.value > 0);
+
   if (!selectedUniversity) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -120,61 +130,51 @@ export default function MarketIntelligence() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">{t('intelligence.title')}</h1>
-          <p className="text-muted-foreground">
-            {t('intelligence.recruitmentMarketAnalysis')} {selectedUniversity.name}
-          </p>
-        </div>
-        <Button onClick={generateAnalysis} disabled={isLoading}>
-          {isLoading ? (
-            <><RefreshCw className="mr-2 h-4 w-4 animate-spin" />{t('recruitment.analyzing')}</>
-          ) : (
-            <><Sparkles className="mr-2 h-4 w-4" />{t('intelligence.refreshAnalysis')}</>
-          )}
-        </Button>
-      </div>
+      <PageHero
+        icon={Globe}
+        title={t('intelligence.title')}
+        subtitle={<>Which recruitment markets to scale, pause or exit for <b className="text-foreground">{selectedUniversity.name}</b></>}
+        tone="violet"
+        actions={
+          <Button onClick={generateAnalysis} disabled={isLoading}>
+            {isLoading ? (
+              <><RefreshCw className="mr-2 h-4 w-4 animate-spin" />{t('recruitment.analyzing')}</>
+            ) : (
+              <><Sparkles className="mr-2 h-4 w-4" />{t('intelligence.refreshAnalysis')}</>
+            )}
+          </Button>
+        }
+      >
+        {analysis && <>
+          <HeroStat icon={Globe} value={analysis.markets.length} label="markets" tone="violet" />
+          <HeroStat icon={TrendingUp} value={analysis.summary.marketsToScale} label="to scale" tone="emerald" />
+        </>}
+      </PageHero>
 
       {analysis && (
         <>
-          <div className="grid gap-4 md:grid-cols-5">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>{t('intelligence.totalApplications')}</CardDescription>
-                <CardTitle className="text-2xl">{analysis.summary.totalApplications.toLocaleString()}</CardTitle>
-              </CardHeader>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>{t('intelligence.avgConversion')}</CardDescription>
-                <CardTitle className="text-2xl">{analysis.summary.averageConversion.toFixed(1)}%</CardTitle>
-              </CardHeader>
-            </Card>
-            <Card className="border-green-500/20">
-              <CardHeader className="pb-2">
-                <CardDescription className="flex items-center gap-1">
-                  <TrendingUp className="h-3 w-3 text-green-600" />{t('intelligence.marketsToScale')}
-                </CardDescription>
-                <CardTitle className="text-2xl text-green-600">{analysis.summary.marketsToScale}</CardTitle>
-              </CardHeader>
-            </Card>
-            <Card className="border-yellow-500/20">
-              <CardHeader className="pb-2">
-                <CardDescription className="flex items-center gap-1">
-                  <PauseCircle className="h-3 w-3 text-yellow-600" />{t('intelligence.marketsToPause')}
-                </CardDescription>
-                <CardTitle className="text-2xl text-yellow-600">{analysis.summary.marketsToPause}</CardTitle>
-              </CardHeader>
-            </Card>
-            <Card className="border-red-500/20">
-              <CardHeader className="pb-2">
-                <CardDescription className="flex items-center gap-1">
-                  <XCircle className="h-3 w-3 text-red-600" />{t('intelligence.marketsToExit')}
-                </CardDescription>
-                <CardTitle className="text-2xl text-red-600">{analysis.summary.marketsToExit}</CardTitle>
-              </CardHeader>
-            </Card>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:gap-4 xl:grid-cols-4">
+            <StatTile icon={BarChart3} label={t('intelligence.totalApplications')} value={analysis.summary.totalApplications.toLocaleString()} tone="blue" hint="all markets" />
+            <StatTile icon={TrendingUp} label={t('intelligence.avgConversion')} value={`${analysis.summary.averageConversion.toFixed(1)}%`} tone="emerald"
+              ring={{ value: analysis.summary.averageConversion, max: 100, title: 'Applications that enrol' }} hint="applications to enrolment" />
+            <StatTile icon={PauseCircle} label={t('intelligence.marketsToPause')} value={analysis.summary.marketsToPause} tone="amber" hint="review first" />
+            <StatTile icon={XCircle} label={t('intelligence.marketsToExit')} value={analysis.summary.marketsToExit} tone="rose" hint="low return" />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <Card className="min-w-0 lg:col-span-2"><CardContent className="p-4">
+              <p className="mb-2 flex items-center gap-2 text-sm font-semibold"><Globe className="h-4 w-4 text-violet-600" />Market map</p>
+              <NetworkMap points={marketPoints} homeCountry={selectedUniversity.country} homeLabel={selectedUniversity.name} height={280} tone="violet" />
+              <div className="mt-2 flex flex-wrap gap-3 text-xs text-muted-foreground">
+                <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-600" />Scale</span>
+                <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-amber-600" />Pause</span>
+                <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-rose-600" />Exit</span>
+              </div>
+            </CardContent></Card>
+            <Card className="min-w-0"><CardContent className="p-4">
+              <p className="mb-3 text-sm font-semibold">Recommended actions</p>
+              <MiniDonut data={actionSlices} center={analysis.recommendations.length} centerLabel="markets" />
+            </CardContent></Card>
           </div>
 
           <Tabs defaultValue="recommendations" className="space-y-4">
@@ -184,7 +184,7 @@ export default function MarketIntelligence() {
             </TabsList>
 
             <TabsContent value="recommendations" className="space-y-4">
-              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {analysis.recommendations.map((rec) => (
                   <Card key={rec.country} className="relative overflow-hidden">
                     <div className={`absolute top-0 left-0 w-1 h-full ${
@@ -203,13 +203,9 @@ export default function MarketIntelligence() {
                       </div>
                     </CardHeader>
                     <CardContent className="space-y-4">
-                      <p className="text-sm text-muted-foreground">{rec.reasoning}</p>
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-muted-foreground">{t('intelligence.confidence')}</span>
-                        <div className="flex items-center gap-2">
-                          <Progress value={rec.confidence} className="w-20 h-2" />
-                          <span className="font-medium">{rec.confidence}%</span>
-                        </div>
+                      <div className="flex items-center gap-3">
+                        <ProgressRing value={rec.confidence} max={100} size={56} stroke={6} tone={ACTION_TONE[rec.action]} label={`${rec.confidence}%`} title={t('intelligence.confidence')} />
+                        <p className="line-clamp-3 text-sm text-muted-foreground">{rec.reasoning}</p>
                       </div>
                       <div className="flex items-center justify-between text-sm">
                         <span className="text-muted-foreground">{t('intelligence.risk')}</span>
@@ -219,7 +215,7 @@ export default function MarketIntelligence() {
                           <span className="capitalize">{rec.riskLevel}</span>
                         </Badge>
                       </div>
-                      <div className="pt-3 border-t space-y-2">
+                      <MoreDetails label="Key metrics"><div className="space-y-2">
                         <div className="flex justify-between text-xs">
                           <span className="text-muted-foreground">{t('intelligence.conversionEfficiency')}</span>
                           <span className="font-medium">{rec.keyMetrics.conversionEfficiency}%</span>
@@ -232,7 +228,8 @@ export default function MarketIntelligence() {
                           <span className="text-muted-foreground">{t('intelligence.capacityAlignment')}</span>
                           <span className="font-medium">{rec.keyMetrics.capacityAlignment}%</span>
                         </div>
-                      </div>
+                        <p className="text-xs">{rec.reasoning}</p>
+                      </div></MoreDetails>
                     </CardContent>
                   </Card>
                 ))}

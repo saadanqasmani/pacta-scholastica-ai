@@ -13,6 +13,7 @@
  */
 import { db, ensureSeeded } from '@/lib/localdb';
 import { searchLibrary } from '@/lib/libraryIndex';
+import { factsFor, factsForPrompt } from '@/data/universityFacts';
 import type { IMGIPIResult, IMGIPIInputs } from '@/lib/imgIpi';
 import { forecastInterventions } from '@/lib/imgIpiForecast';
 
@@ -457,6 +458,36 @@ const DIMENSION_NAMES: Record<string, string> = {
   LC: 'Leadership Commitment',
 };
 
+/** True when a question names a university in the network ("Harvard", "Koç"). */
+export async function mentionsUniversity(question: string): Promise<boolean> {
+  await ensureSeeded();
+  return namedUniversities(question, (await db.universities.toArray()) as Row[]).length > 0;
+}
+
+/** Universities named in a question, matched by full name or short name ("Koç", "Harvard"). */
+export function namedUniversities(question: string, unis: Row[]): Row[] {
+  const q = question.toLocaleLowerCase('en-US');
+  const words = new Set(q.split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+  // Acronyms written in capitals ("TUM", "LSE", "UCL"), matched to the initials of a name.
+  const acronyms = new Set(question.match(/\b[A-ZÇĞİÖŞÜ]{2,6}\b/g) ?? []);
+  const initials = (name: string) =>
+    name
+      .split(/\s+/)
+      .filter((w) => !/^(of|the|and|for|de|di|del|la|le|in|at|&)$/i.test(w))
+      .map((w) => w[0]?.toLocaleUpperCase('en-US') ?? '')
+      .join('');
+  return unis.filter((x) => {
+    const n = String(x.name).toLocaleLowerCase('en-US');
+    if (q.includes(n)) return true;
+    if (acronyms.size && acronyms.has(initials(String(x.name))) && !/^(MOU|IMG|IPI|IRIS|ECTS|AI|EU|UK|US|USA|IA|WF|DID|LC|RF|KA)$/.test(initials(String(x.name)))) return true;
+    const core = n
+      .replace(/^(the )?(university of |universit(y|à|é|e|at|as|i) )/, '')
+      .replace(/ (university|üniversitesi)$/, '');
+    if (core.length < 3) return false;
+    return core.includes(' ') ? q.includes(core) : words.has(core);
+  });
+}
+
 /**
  * Build a compact plain-text context block about a university for grounding
  * a language model: profile, partnership/mobility/project counts with key
@@ -479,6 +510,8 @@ export async function buildChatContext(
       sections.push(
         `UNIVERSITY PROFILE:\n${u.name} — ${u.type} university in ${u.country} (${u.region}), ${u.size} size, ${u.internationalization_maturity} internationalization maturity${u.founded_year ? `, founded ${u.founded_year}` : ''}.${strengths.length ? ` Research strengths: ${strengths.join(', ')}.` : ''}`
       );
+      const ownFacts = factsFor(universityId);
+      if (ownFacts) sections.push(`KEY FIGURES:\n${factsForPrompt(String(u.name), ownFacts)}`);
 
       const allUnis = (await db.universities.toArray()) as Row[];
       const nameOf = (id: string) => String(allUnis.find((x) => x.id === id)?.name ?? 'Unknown');
@@ -550,6 +583,19 @@ export async function buildChatContext(
   }
 
   try {
+    {
+      const q = question.toLocaleLowerCase('en-US');
+      const unis = (await db.universities.toArray()) as Row[];
+      const named = namedUniversities(q, unis)
+        .filter((x) => x.id !== universityId && factsFor(String(x.id)))
+        .slice(0, 6);
+      if (named.length) {
+        sections.push(
+          `KEY FIGURES FOR UNIVERSITIES IN THE QUESTION:\n` +
+            named.map((x) => factsForPrompt(String(x.name), factsFor(String(x.id))!)).join('\n')
+        );
+      }
+    }
     const hits = await searchLibrary(question, 4);
     if (hits.length > 0) {
       sections.push(
@@ -574,148 +620,266 @@ export async function buildChatContext(
 async function aiChatLocal(body: Row): Promise<unknown> {
   const query = String(body.message ?? '').trim();
   const universityId = body.university_id ? String(body.university_id) : null;
-  const q = query.toLowerCase();
-  const parts: string[] = [];
+  const brain = await import('@/lib/brain');
+  const otto = await import('@/lib/otto');
+  const u = brain.classify(query, body.language);
+  const reply = (response: string) => ({ response, intent: u.intent });
 
+  // --- Conversation and knowledge: no data needed ---------------------------
+  switch (u.intent) {
+    case 'greeting':
+    case 'thanks':
+    case 'bye':
+    case 'how_are_you':
+    case 'joke':
+      return reply(otto.smallTalkReply(query, u.lang));
+    case 'identity':
+      return reply(brain.identityAnswer(u.lang));
+    case 'capabilities':
+      return reply(brain.capabilitiesAnswer(u.lang));
+    case 'define':
+      if (u.term) return reply(brain.defineAnswer(u.term, u.lang));
+      break;
+    case 'how_to':
+      if (u.task) return reply(brain.howToAnswer(u.task, u.lang));
+      break;
+    case 'advice':
+      return reply(brain.adviceAnswer(query));
+  }
+
+  // --- Answers from the institution's data ------------------------------------
   await ensureSeeded();
-  const d = universityId ? await loadUniversityData(universityId) : null;
   const allUnis = (await db.universities.toArray()) as Row[];
-  const nameOf = (id: string) => String(allUnis.find((u) => u.id === id)?.name ?? 'Unknown');
-
-  const wants = (...words: string[]) => words.some((w) => q.includes(w));
-
-  // --- Structured-data intents (plain text output — the chat panel does not
-  // --- render markdown, so never emit ** or _ markers) ---------------------
-
-  if (d?.uni && wants('mou', 'agreement', 'protokol', 'anlaşma', 'contract')) {
-    const pending = d.mous.filter((m) =>
-      ['pending', 'revised', 'counter_proposed'].includes(String(m.status))
-    ).length;
-    parts.push(
-      `MOU status for ${d.uni.name}: ${d.mous.length} total — ${d.activeMous.length} active (signed), ${pending} awaiting response, ${d.mous.filter((m) => m.status === 'rejected').length} rejected. You can manage them in the MOU Management module.`
-    );
-  }
-
-  if (d?.uni && wants('partner', 'partners', 'ortak', 'who do we work')) {
-    const names = d.partnerIds.slice(0, 8).map(nameOf);
-    if (names.length) {
-      parts.push(
-        `${d.uni.name} currently has ${d.partnerIds.length} partner institution${d.partnerIds.length === 1 ? '' : 's'}: ${names.join(', ')}${d.partnerIds.length > 8 ? '…' : ''}.`
-      );
-    }
-  }
-
-  if (d?.uni && wants('mobility', 'exchange', 'erasmus', 'hareketlilik', 'incoming', 'outgoing', 'student flow', 'how many students')) {
-    parts.push(
-      `Mobility for ${d.uni.name}: ${d.mobility.length} records — ${d.incoming} incoming, ${d.outgoing} outgoing (balance ${d.incoming - d.outgoing >= 0 ? '+' : ''}${d.incoming - d.outgoing}). Details are in the Mobility module.`
-    );
-  }
-
-  if (d?.uni && wants('img', 'ipi', 'gap', 'assessment', 'diagnos', 'tanı', 'score', 'maturity')) {
-    if (d.assessment) {
-      const r = d.assessment.result;
-      parts.push(
-        `Latest IMG/IPI assessment (${new Date(d.assessment.created_at).toLocaleDateString()}): IMG ${r.img.toFixed(3)} — ${r.imgBand} gap. IPI ${r.ipi.toFixed(3)} — ${r.ipiBand} potential. Profile: ${r.profile.title}.` +
-          (r.gaps[0] ? ` Most acute gap: ${r.gaps[0].dimension}, addressed by ${r.gaps[0].irisModule}.` : '')
-      );
-    } else {
-      parts.push(
-        `No IMG/IPI assessment has been run for ${d.uni.name} yet. Open the IMG/IPI Diagnostics module and complete the 17-item checklist to measure the internationalization gap.`
-      );
-    }
-  }
-
-  if (d?.uni && wants('recommend', 'suggest', 'which university', 'new partner', 'öner', 'candidates')) {
-    const recs = (await evalPartnerRecommendations(d)) as { recommendations: Row[] };
-    const top = recs.recommendations.slice(0, 3);
-    if (top.length) {
-      parts.push(
-        `Top partner candidates for ${d.uni.name}:\n` +
-          top
-            .map((r, i) => `  ${i + 1}. ${r.university_name} (${r.country}) — match score ${r.match_score}/100`)
-            .join('\n') +
-          `\nFull reasoning is in Partner Discovery → AI Recommended.`
-      );
-    }
-  }
-
-  if (d?.uni && wants('project', 'research', 'collaborat', 'proje')) {
-    const projects = (await db.partner_projects.where('university_id').equals(String(d.uni.id)).toArray()) as Row[];
-    const research = (await db.research_collaborations.where('university_id').equals(String(d.uni.id)).toArray()) as Row[];
-    if (projects.length || research.length) {
-      const active = projects.filter((p) => p.status === 'active');
-      parts.push(
-        `${d.uni.name} has ${projects.length} joint project${projects.length === 1 ? '' : 's'} (${active.length} active${active.length ? ': ' + active.slice(0, 3).map((p) => String(p.project_name)).join('; ') : ''}) and ${research.length} research collaboration${research.length === 1 ? '' : 's'}.`
-      );
-    }
-  }
-
-  if (d?.uni && wants('request', 'message', 'inbox', 'waiting', 'pending items', 'action')) {
-    const reqs = (await db.partner_requests.where('to_university_id').equals(String(d.uni.id)).toArray()) as Row[];
-    const msgs = (await db.partner_messages.where('to_university_id').equals(String(d.uni.id)).toArray()) as Row[];
-    const openReqs = reqs.filter((r) => r.status === 'pending');
-    const unread = msgs.filter((m) => !m.is_read);
-    parts.push(
-      `Inbox for ${d.uni.name}: ${openReqs.length} open partnership request${openReqs.length === 1 ? '' : 's'}${openReqs.length ? ` (latest: "${String(openReqs[openReqs.length - 1].subject)}")` : ''} and ${unread.length} unread message${unread.length === 1 ? '' : 's'}.`
-    );
-  }
-
-  // Mentioned university lookup (other than the selected one)
-  const mentioned = allUnis.find(
-    (u) => u.id !== universityId && q.includes(String(u.name).toLowerCase().slice(0, 12))
+  const nameOf = (id: string) => String(allUnis.find((x) => x.id === id)?.name ?? 'Unknown');
+  const named = namedUniversities(query, allUnis);
+  const ql = query.toLocaleLowerCase('en-US');
+  const countries = [...new Set(allUnis.map((x) => String(x.country ?? '')))].filter(
+    (c) => c.length > 3 && new RegExp(`\\b${c.toLocaleLowerCase('en-US').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(ql)
   );
-  if (mentioned) {
-    const strengths = Array.isArray(mentioned.research_strengths)
-      ? (mentioned.research_strengths as string[])
-      : [];
-    parts.push(
-      `${mentioned.name} — ${mentioned.type} university in ${mentioned.country} (${mentioned.region}), ${mentioned.size} size, ${mentioned.internationalization_maturity} internationalization maturity${mentioned.founded_year ? `, founded ${mentioned.founded_year}` : ''}${strengths.length ? `. Research strengths: ${strengths.join(', ')}` : ''}.`
+
+  // Entities can decide the question: two universities named is a comparison.
+  let intents: string[] = [u.intent, ...u.also];
+  if (named.filter((x) => factsFor(String(x.id))).length >= 2) intents = ['compare'];
+  else if (named.length && !intents.some((i) => DATA_INTENTS.has(i))) intents = ['university'];
+  else if (
+    countries.length &&
+    (u.intent === 'partners' || u.intent === 'general') &&
+    /partner|universit|institution|network|ortak|üniversite|kurum/i.test(query)
+  )
+    intents = ['country'];
+  intents = intents.filter((i, k) => intents.indexOf(i) === k && i !== 'general');
+
+  const d = universityId ? await loadUniversityData(universityId) : null;
+  const needsOwn = intents.some((i) => OWN_DATA_INTENTS.has(i));
+  if (needsOwn && !d?.uni) {
+    return reply(
+      u.lang === 'tr'
+        ? 'önce üst kısımdan bir kurum seç\nsonra mutabakatları, ortakları, hareketliliği ya da IMG/IPI\'yi sorabilirsin'
+        : "pick an institution at the top first\nthen ask me about its MOUs, partners, mobility or IMG/IPI"
     );
   }
 
-  // What can you do / help
-  if (wants('help', 'what can you', 'how do i', 'nasıl')) {
-    parts.push(
-      `I can answer from your local IRIS data: MOUs and agreements, partners, student mobility, IMG/IPI assessments and gaps, partner recommendations, joint projects and research, your inbox, and any university in the database by name. I also search every document in your Data Library. Ask me things like "How many MOUs do we have?", "Which partners do you recommend?", or "What does our assessment say?"`
-    );
-  }
+  const parts: string[] = [];
+  const plural = (n: number, word: string) =>
+    `${n} ${n === 1 ? word : word.endsWith('y') && !/[aeiou]y$/.test(word) ? word.slice(0, -1) + 'ies' : word + 's'}`;
 
-  // --- Data Library retrieval ------------------------------------------------
-  try {
-    const hits = await searchLibrary(query, 3);
-    if (hits.length > 0) {
-      parts.push(
-        `From your Data Library:\n` +
-          hits
-            .map((h) => `  • ${h.documentTitle}: “${h.text.slice(0, 280)}${h.text.length > 280 ? '…' : ''}”`)
-            .join('\n')
-      );
+  for (const intent of intents.slice(0, 2)) {
+    const uni = d?.uni;
+    switch (intent) {
+      case 'mou_status': {
+        if (!uni || !d) break;
+        const pending = d.mous.filter((m) => ['pending', 'revised', 'counter_proposed'].includes(String(m.status))).length;
+        const rejected = d.mous.filter((m) => m.status === 'rejected').length;
+        parts.push(
+          `${uni.name} has ${plural(d.mous.length, 'MOU')}\n${d.activeMous.length} active, ${pending} waiting on a reply, ${rejected} rejected` +
+            (pending ? `\nthe waiting ones are in MOU Management. worth a nudge?` : '')
+        );
+        break;
+      }
+      case 'partners': {
+        if (!uni || !d) break;
+        const names = d.partnerIds.slice(0, 8).map(nameOf);
+        parts.push(
+          names.length
+            ? `${plural(d.partnerIds.length, 'partner')} right now\n${names.join(', ')}${d.partnerIds.length > 8 ? ', and more' : ''}`
+            : `no partners on file yet for ${uni.name}. Partner Discovery or the Matchmaker is where to start`
+        );
+        break;
+      }
+      case 'strongest_partner':
+      case 'risk': {
+        if (!uni) break;
+        const { assessPartnerships } = await import('@/lib/earlyWarning');
+        const risks = await assessPartnerships(
+          String(uni.id),
+          allUnis.map((x) => ({ id: String(x.id), name: String(x.name), country: String(x.country) }))
+        );
+        if (!risks.length) {
+          parts.push('no active partnerships to judge yet');
+          break;
+        }
+        const weakest = /\b(weak|worst|least)/i.test(query) || intent === 'risk';
+        if (weakest) {
+          const atRisk = risks.filter((r) => r.band !== 'healthy').slice(0, 3);
+          parts.push(
+            atRisk.length
+              ? `the ones to worry about\n` +
+                  atRisk
+                    .map((r) => `- ${r.name} (${r.country}): risk ${r.score}/100${r.signals[0] ? `, ${r.signals[0].label.toLowerCase()}` : ''}`)
+                    .join('\n') +
+                  `\nEarly Warning has the full picture and the forecast`
+              : 'good news for once: no partnership is at risk right now'
+          );
+        } else {
+          const total = (r: (typeof risks)[number]) => r.history.reduce((n, h) => n + h.students, 0);
+          const best = [...risks].sort((a, b) => total(b) - total(a) || a.score - b.score).slice(0, 3);
+          parts.push(
+            `strongest by actual exchanges\n` +
+              best.map((r, i) => `${i + 1}. ${r.name} (${r.country}): ${plural(total(r), 'student')} exchanged, risk ${r.score}/100`).join('\n') +
+              `\nactivity, not the signature, is what makes a partner strong`
+          );
+        }
+        break;
+      }
+      case 'mobility': {
+        if (!uni || !d) break;
+        const bal = d.incoming - d.outgoing;
+        parts.push(
+          `mobility for ${uni.name}\n${d.incoming} incoming, ${d.outgoing} outgoing (${bal >= 0 ? '+' : ''}${bal})` +
+            (Math.abs(bal) > Math.max(3, (d.incoming + d.outgoing) * 0.3)
+              ? `\nthat is lopsided. one-way partnerships tend to fade`
+              : `\nreasonably balanced, nice`)
+        );
+        break;
+      }
+      case 'assessment': {
+        if (!uni || !d) break;
+        if (d.assessment) {
+          const r = d.assessment.result;
+          parts.push(
+            `latest IMG/IPI (${new Date(d.assessment.created_at).toLocaleDateString()})\nIMG ${r.img.toFixed(3)}: ${r.imgBand} gap\nIPI ${r.ipi.toFixed(3)}: ${r.ipiBand} potential\nprofile: ${r.profile.title}` +
+              (r.gaps[0] ? `\nbiggest gap is ${r.gaps[0].dimension}. ${r.gaps[0].irisModule} is the fix` : '')
+          );
+        } else {
+          parts.push(`no IMG/IPI on file for ${uni.name} yet\nIMG/IPI Diagnostics, 17 questions, ten minutes. then we talk`);
+        }
+        break;
+      }
+      case 'recommend': {
+        if (!d?.uni) break;
+        const recs = (await evalPartnerRecommendations(d)) as { recommendations: Row[] };
+        const top = recs.recommendations.slice(0, 3);
+        if (top.length) {
+          parts.push(
+            `if I had to pick three\n` +
+              top.map((r, i) => `${i + 1}. ${r.university_name} (${r.country}), match ${r.match_score}/100`).join('\n') +
+              `\nthe Matchmaker explains why for each`
+          );
+        }
+        break;
+      }
+      case 'projects': {
+        if (!uni) break;
+        const projects = (await db.partner_projects.where('university_id').equals(String(uni.id)).toArray()) as Row[];
+        const research = (await db.research_collaborations.where('university_id').equals(String(uni.id)).toArray()) as Row[];
+        const active = projects.filter((p) => p.status === 'active');
+        parts.push(
+          `${plural(projects.length, 'joint project')}, ${active.length} active${active.length ? `: ${active.slice(0, 3).map((p) => String(p.project_name)).join('; ')}` : ''}\nplus ${plural(research.length, 'research collaboration')}`
+        );
+        break;
+      }
+      case 'inbox': {
+        if (!uni) break;
+        const reqs = (await db.partner_requests.where('to_university_id').equals(String(uni.id)).toArray()) as Row[];
+        const msgs = (await db.partner_messages.where('to_university_id').equals(String(uni.id)).toArray()) as Row[];
+        const open = reqs.filter((r) => r.status === 'pending');
+        const unread = msgs.filter((m) => !m.is_read);
+        parts.push(
+          `${plural(open.length, 'open request')} and ${plural(unread.length, 'unread message')}` +
+            (open.length ? `\nlatest request: "${String(open[open.length - 1].subject)}"` : '')
+        );
+        break;
+      }
+      case 'compare': {
+        const list = named.filter((x) => factsFor(String(x.id))).slice(0, 4);
+        const v = (x?: { value: unknown; sample?: boolean }) => (x ? `${x.value}${x.sample ? ' (sample)' : ''}` : 'n/a');
+        parts.push(
+          `side by side\n` +
+            list
+              .map((x) => {
+                const f = factsFor(String(x.id))!;
+                return `- ${x.name} (${x.country}): ${v(f.students)} students, ${v(f.internationalPct)}% international, ${v(f.studentsPerStaff)} students per staff, ranked ${v(f.worldRank)}`;
+              })
+              .join('\n') +
+            `\nrankings and staff ratios are from Times Higher Education where shown\nwant the partnership angle between them?`
+        );
+        break;
+      }
+      case 'university': {
+        const x = named.find((n) => n.id !== universityId) ?? named[0];
+        if (!x) break;
+        const strengths = Array.isArray(x.research_strengths) ? (x.research_strengths as string[]) : [];
+        const f = factsFor(String(x.id));
+        parts.push(
+          `${x.name}\n${x.type} university in ${x.country}, ${x.size} size, ${x.internationalization_maturity} internationalization maturity${x.founded_year ? `, founded ${x.founded_year}` : ''}` +
+            (strengths.length ? `\nstrong in ${strengths.slice(0, 4).join(', ')}` : '') +
+            (f?.students ? `\n${f.students.value} students${f.internationalPct ? `, ${f.internationalPct.value}% international` : ''}` : '') +
+            (d?.partnerIds.includes(String(x.id)) ? `\nalready one of your partners` : `\nnot a partner of yours yet`)
+        );
+        break;
+      }
+      case 'country': {
+        const c = countries[0];
+        const inCountry = allUnis.filter((x) => x.country === c);
+        const partnersThere = d ? d.partnerIds.filter((id) => inCountry.some((x) => x.id === id)).map(nameOf) : [];
+        parts.push(
+          `${c}: ${plural(inCountry.length, 'university')} in the network` +
+            (d?.uni
+              ? partnersThere.length
+                ? `\nyour partners there: ${partnersThere.join(', ')}`
+                : `\nno partners there yet. the Matchmaker can suggest some`
+              : '')
+        );
+        break;
+      }
+      case 'library': {
+        const hits = await searchLibrary(query, 3).catch(() => []);
+        if (hits.length) {
+          parts.push(
+            `from your Data Library\n` +
+              hits.map((h) => `- ${h.documentTitle}: "${h.text.slice(0, 240)}${h.text.length > 240 ? '…' : ''}"`).join('\n')
+          );
+        }
+        break;
+      }
     }
-  } catch {
-    // library may be empty — fine
   }
 
-  // --- Fallback: never answer with a dead end --------------------------------
-  // If nothing matched, give the institutional overview — it is almost always
-  // a useful answer, and it demonstrates what the engine knows.
-  if (parts.length === 0 && d?.uni) {
+  if (parts.length) return reply(brain.opener() + parts.join('\n\n'));
+
+  // Nothing matched. A data-shaped question gets the overview; anything else
+  // an honest "not offline".
+  if (d?.uni && (otto.needsData(query) || named.length)) {
     const r = d.assessment?.result;
-    parts.push(
-      `Here is what I know about ${d.uni.name} right now: ${d.activeMous.length} active MOU${d.activeMous.length === 1 ? '' : 's'} (${d.mous.length} total), ${d.partnerIds.length} partner institutions, ${d.mobility.length} mobility records (${d.incoming} in / ${d.outgoing} out)` +
-        (r
-          ? `, and a measured internationalization gap of IMG ${r.img.toFixed(3)} (${r.imgBand}).`
-          : ', with no IMG/IPI assessment on file yet.') +
-        `\n\nI could not match your question to a specific dataset — try asking about MOUs, partners, mobility, assessments, recommendations, projects, or your inbox, or upload relevant documents to the Data Library so I can search them.`
-    );
-  } else if (parts.length === 0) {
-    parts.push(
-      `Select a university in the header first, then ask me about its MOUs, partners, mobility, assessments, recommendations, projects or inbox. You can also upload documents to the Data Library and I will search them.`
+    return reply(
+      `not sure what you're after there. here's the quick picture of ${d.uni.name}\n` +
+        `${d.activeMous.length} active MOUs, ${d.partnerIds.length} partners, ${d.incoming} students in and ${d.outgoing} out` +
+        (r ? `\nIMG ${r.img.toFixed(3)} (${r.imgBand})` : '\nno IMG/IPI on file yet') +
+        `\nask me something sharper and I'll do better`
     );
   }
-
-  parts.push(`— ${ENGINE_NOTE} Connect a cloud AI in Settings for richer free-form answers.`);
-  return { response: parts.join('\n\n') };
+  return reply(brain.unknownAnswer(query, u.lang));
 }
+
+/** Intents answered from data (as opposed to conversation or knowledge). */
+const DATA_INTENTS = new Set([
+  'mou_status', 'partners', 'strongest_partner', 'mobility', 'assessment', 'risk',
+  'recommend', 'projects', 'inbox', 'compare', 'university', 'country', 'library',
+]);
+/** Intents that need the selected institution. */
+const OWN_DATA_INTENTS = new Set([
+  'mou_status', 'partners', 'strongest_partner', 'mobility', 'assessment', 'risk', 'recommend', 'projects', 'inbox',
+]);
 
 // ---------------------------------------------------------------------------
 // market-intelligence (standalone, richer shape)

@@ -342,7 +342,7 @@ export function FairsTab() {
             Global Fair Coverage Map
           </CardTitle>
           <CardDescription>
-            Education fairs worldwide — attended, planned, available but not attending, and countries with no major fairs
+            Education fairs worldwide: attended, planned, available but not attended, and countries with no major fairs
           </CardDescription>
         </CardHeader>
         <CardContent>

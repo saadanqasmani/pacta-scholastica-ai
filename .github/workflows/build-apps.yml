@@ -1,5 +1,8 @@
 # Builds IRIS for Windows (portable .exe) and Android (.apk) on every push,
-# then publishes both to the "demo-latest" GitHub Release.
+# then uploads both to the private, code-locked download store behind
+# saadanqasmani.com/iris (More > Download the app). Nothing is published
+# as a public GitHub Release. The upload proves it comes from this
+# repository with a short-lived GitHub OIDC token, so no secret is needed.
 name: Build IRIS apps
 
 on:
@@ -9,7 +12,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+  id-token: write
 
 jobs:
   windows:
@@ -29,6 +33,7 @@ jobs:
           name: iris-windows
           path: release/*.exe
           if-no-files-found: error
+          retention-days: 1
 
   android:
     runs-on: ubuntu-latest
@@ -99,8 +104,9 @@ jobs:
           name: iris-android
           path: release/IRIS-android.apk
           if-no-files-found: error
+          retention-days: 1
 
-  publish:
+  upload:
     needs: [windows, android]
     runs-on: ubuntu-latest
     steps:
@@ -108,18 +114,38 @@ jobs:
         with:
           path: dist-apps
           merge-multiple: true
-      - name: Publish "demo-latest" release
-        uses: softprops/action-gh-release@v2
+      - uses: actions/setup-node@v4
         with:
-          tag_name: demo-latest
-          name: IRIS (latest build)
-          body: |
-            Latest automated build of IRIS.
+          node-version: 22
+      - name: Upload installers to the private download store
+        run: |
+          mkdir -p "$RUNNER_TEMP/up" && cd "$RUNNER_TEMP/up"
+          npm init -y > /dev/null
+          npm i --no-audit --no-fund @vercel/blob@3.0.0 > /dev/null
+          cat > up.mjs <<'JS'
+          import { readFile } from "node:fs/promises";
+          import { basename } from "node:path";
+          import { upload } from "@vercel/blob/client";
 
-            **Windows** — download `IRIS-0.1.0-portable.exe`, double-click, done. First run: SmartScreen → "More info" → "Run anyway".
+          async function oidc() {
+            const url = `${process.env.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=saadanqasmani.com/iris-app-upload`;
+            const r = await fetch(url, { headers: { Authorization: `Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` } });
+            if (!r.ok) throw new Error(`OIDC token request failed: ${r.status}`);
+            return (await r.json()).value;
+          }
 
-            **Android** — open this page on your phone, download `IRIS-android.apk`, tap it, and allow installing from your browser when Android asks. Then open IRIS. Later builds install as updates and keep your data. (If you installed a build from before 19 Nov 2026, uninstall it once first.)
-
-            AI: Settings → Cloud AI → Claude, paste your API key (stored only on that device).
-          prerelease: true
-          files: dist-apps/*
+          const [platform, file, type] = process.argv.slice(2);
+          const body = new Blob([await readFile(file)], { type });
+          const res = await upload(`iris-apps/${platform}/${basename(file)}`, body, {
+            access: "private",
+            handleUploadUrl: "https://www.saadanqasmani.com/api/iris/app-upload",
+            clientPayload: await oidc(),
+            contentType: type,
+            multipart: true,
+          });
+          console.log(`Uploaded ${platform}: ${res.pathname}`);
+          JS
+          cd "$GITHUB_WORKSPACE"
+          exe=$(ls dist-apps/*.exe | head -1)
+          node "$RUNNER_TEMP/up/up.mjs" windows "$exe" application/vnd.microsoft.portable-executable
+          node "$RUNNER_TEMP/up/up.mjs" android dist-apps/IRIS-android.apk application/vnd.android.package-archive

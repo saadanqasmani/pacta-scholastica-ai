@@ -23,7 +23,8 @@
     "@capacitor/status-bar": "^8.0.4",
     "imapflow": "^1.4.7",
     "mailparser": "^3.9.14",
-    "node-llama-cpp": "^3.19.0"
+    "node-llama-cpp": "^3.19.0",
+    "@mlc-ai/web-llm": "^0.2.89"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.10.0",

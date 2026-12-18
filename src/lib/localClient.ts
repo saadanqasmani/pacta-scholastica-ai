@@ -15,6 +15,15 @@
  */
 import { db, ensureSeeded, newId } from '@/lib/localdb';
 import { invokeLocalFunction } from '@/lib/aiService';
+import {
+  cloud,
+  cloudEligible,
+  ensureCloudProfile,
+  isCloudUser,
+  isNetworkError,
+  startSync,
+  stopSync,
+} from '@/lib/cloud';
 
 type Row = Record<string, unknown>;
 type Filter = (row: Row) => boolean;
@@ -329,9 +338,61 @@ async function hashPassword(password: string): Promise<string> {
     .join('');
 }
 
+/**
+ * Keeps a copy of a cloud account in this browser (so it also signs in
+ * offline), then starts syncing its data.
+ */
+async function adoptCloudUser(
+  id: string,
+  email: string,
+  password: string,
+  metadata: Record<string, unknown>
+): Promise<LocalSession> {
+  await ensureSeeded();
+  // A local-only account with the same address is replaced by the cloud one.
+  const stale = (await db.auth_users.where('email').equals(email).toArray()).filter((u) => u.id !== id);
+  if (stale.length) await db.auth_users.bulkDelete(stale.map((u) => u.id as string));
+  await db.auth_users.put({
+    id,
+    email,
+    password_hash: await hashPassword(password),
+    user_metadata: metadata,
+    cloud: true,
+    created_at: new Date().toISOString(),
+  });
+  const fullName = (metadata.full_name as string) ?? null;
+  const remote = await ensureCloudProfile(id, email, fullName);
+  const local = (await db.profiles.get(id)) as Row | undefined;
+  await db.profiles.put({
+    id,
+    email,
+    full_name: remote?.full_name ?? fullName ?? (local?.full_name as string | null) ?? null,
+    phone: (local?.phone as string | null) ?? null,
+    role: remote?.role ?? 'master',
+    university_id: (local?.university_id as string | null) ?? null,
+  });
+  await startSync(id);
+  return { user: { id, email, user_metadata: metadata }, access_token: 'cloud-' + id };
+}
+
+let resumed = false;
+
+/** On reload, picks up syncing for a cloud account that is still signed in. */
+function resumeCloud(session: LocalSession | null) {
+  if (resumed || !session || !isCloudUser(session.user.id)) return;
+  resumed = true;
+  const c = cloud();
+  if (!c) return;
+  void c.auth.getSession().then(({ data }) => {
+    if (data.session?.user.id === session.user.id) void startSync(session.user.id);
+  });
+}
+
 const localAuth = {
   async getSession() {
-    return { data: { session: readSession() }, error: null };
+    const session = readSession();
+    resumeCloud(session);
+    return { data: { session }, error: null };
   },
 
   onAuthStateChange(callback: AuthCallback) {
@@ -350,6 +411,27 @@ const localAuth = {
   async signUp(opts: { email: string; password: string; options?: { data?: Record<string, unknown> } }) {
     await ensureSeeded();
     const email = opts.email.trim().toLowerCase();
+    if (cloudEligible(email)) {
+      const metadata = opts.options?.data ?? {};
+      const { data, error } = await cloud()!.auth.signUp({
+        email,
+        password: opts.password,
+        options: { data: metadata, emailRedirectTo: `${window.location.origin}/iris/` },
+      });
+      if (!error && data.user) {
+        if (!data.session) {
+          return {
+            data: { user: null, session: null },
+            error: new Error('Account created. Check your email to confirm it, then sign in.'),
+          };
+        }
+        const session = await adoptCloudUser(data.user.id, email, opts.password, metadata);
+        writeSession(session, 'SIGNED_IN');
+        return { data: { user: session.user, session }, error: null };
+      }
+      if (error && !isNetworkError(error)) return { data: { user: null, session: null }, error };
+      // Supabase unreachable: carry on with an account in this browser only.
+    }
     const existing = await db.auth_users.where('email').equals(email).first();
     if (existing) {
       return { data: { user: null, session: null }, error: new Error('An account with this email already exists') };
@@ -386,6 +468,24 @@ const localAuth = {
   async signInWithPassword(opts: { email: string; password: string }) {
     await ensureSeeded();
     const email = opts.email.trim().toLowerCase();
+    if (cloudEligible(email)) {
+      const { data, error } = await cloud()!.auth.signInWithPassword({ email, password: opts.password });
+      if (!error && data.user) {
+        const session = await adoptCloudUser(
+          data.user.id,
+          email,
+          opts.password,
+          (data.user.user_metadata as Record<string, unknown>) ?? {}
+        );
+        writeSession(session, 'SIGNED_IN');
+        return { data: { user: session.user, session }, error: null };
+      }
+      if (error && /confirm/i.test(error.message)) {
+        return { data: { user: null, session: null }, error: new Error('Confirm your email first, then sign in.') };
+      }
+      // Wrong password for a cloud account, an account kept only in this
+      // browser, or no connection: the local check below decides.
+    }
     const user = (await db.auth_users.where('email').equals(email).first()) as Row | undefined;
     if (!user || user.password_hash !== (await hashPassword(opts.password))) {
       return { data: { user: null, session: null }, error: new Error('Invalid email or password') };
@@ -403,6 +503,9 @@ const localAuth = {
   },
 
   async signOut() {
+    stopSync();
+    resumed = false;
+    await cloud()?.auth.signOut().catch(() => undefined);
     writeSession(null, 'SIGNED_OUT');
     return { error: null };
   },

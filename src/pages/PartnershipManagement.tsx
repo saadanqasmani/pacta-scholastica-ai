@@ -19,6 +19,7 @@ import { PartnerRequest, PartnerProject, PartnerMessage, University, PartnerROI 
 import { useToast } from '@/hooks/use-toast';
 import { MOUGeneratorDialog } from '@/components/partners/MOUGeneratorDialog';
 import { MeetingRadar } from '@/components/partners/MeetingRadar';
+import { PageHero, HeroStat, StatTile, MiniDonut, NetworkMap } from '@/components/visual';
 
 interface PartnerWithData {
   university: University;
@@ -160,19 +161,39 @@ export default function PartnershipManagement() {
   if (isLoading) return <div className="flex h-64 items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
 
   const unreadMessages = allMessages.filter(m => m.to_university_id === selectedUniversity?.id && !m.is_read).length;
+  const activeProjects = allProjects.filter(p => p.status === 'active').length;
+  const STAGES = [['planning', 'Planning', 'sky'], ['active', 'Active', 'emerald'], ['paused', 'Paused', 'amber'], ['completed', 'Completed', 'violet'], ['cancelled', 'Cancelled', 'slate']] as const;
+  const projectSlices = STAGES.map(([k, label, tone]) => ({ label, tone, value: allProjects.filter(p => p.status === k).length })).filter(d => d.value > 0);
+  const partnerPoints = partners.map(p => ({ id: p.university.id, name: p.university.name, country: p.university.country, weight: 1 + p.projects.length }));
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="space-y-2"><h1 className="text-3xl font-semibold tracking-tight">{t('partnerships.title')}</h1><p className="text-muted-foreground">{t('partnerships.subtitle')}</p></div>
-      <div className="grid gap-4 md:grid-cols-4">
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10"><Handshake className="h-5 w-5 text-primary" /></div><div><p className="text-sm text-muted-foreground">{t('partnerships.activePartners')}</p><p className="text-2xl font-bold">{partners.length}</p></div></div></CardContent></Card>
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-500/10"><FolderKanban className="h-5 w-5 text-blue-600" /></div><div><p className="text-sm text-muted-foreground">{t('partnerships.activeProjects')}</p><p className="text-2xl font-bold">{allProjects.filter(p => p.status === 'active').length}</p></div></div></CardContent></Card>
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-500/10"><Inbox className="h-5 w-5 text-amber-600" /></div><div><p className="text-sm text-muted-foreground">{t('partnerships.pendingRequests')}</p><p className="text-2xl font-bold">{requests.length}</p></div></div></CardContent></Card>
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-500/10"><Mail className="h-5 w-5 text-purple-600" /></div><div><p className="text-sm text-muted-foreground">{t('partnerships.unreadMessages')}</p><p className="text-2xl font-bold">{unreadMessages}</p></div></div></CardContent></Card>
+      <PageHero icon={Handshake} title={t('partnerships.title')} subtitle="Projects, requests and messages with your partners." tone="blue">
+        <HeroStat icon={Handshake} value={partners.length} label="partners" tone="blue" />
+        <HeroStat icon={FolderKanban} value={allProjects.length} label="projects" tone="emerald" />
+      </PageHero>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:gap-4 xl:grid-cols-4">
+        <StatTile icon={Handshake} label={t('partnerships.activePartners')} value={partners.length} tone="blue" hint="with a signed MOU" />
+        <StatTile icon={FolderKanban} label={t('partnerships.activeProjects')} value={activeProjects} tone="emerald"
+          ring={{ value: activeProjects, max: allProjects.length || 1, title: 'Share of all projects' }} hint={`of ${allProjects.length} projects`} />
+        <StatTile icon={Inbox} label={t('partnerships.pendingRequests')} value={requests.length} tone="amber" hint={requests.length ? 'waiting for you' : 'all clear'} />
+        <StatTile icon={Mail} label={t('partnerships.unreadMessages')} value={unreadMessages} tone="violet" hint={unreadMessages ? 'to read' : 'inbox clear'} />
       </div>
+      {(partners.length > 0 || allProjects.length > 0) && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <Card className="min-w-0 lg:col-span-2"><CardContent className="p-4">
+            <p className="mb-2 text-sm font-semibold">Active partners</p>
+            <NetworkMap points={partnerPoints} homeCountry={selectedUniversity?.country} homeLabel={selectedUniversity?.name ?? 'Home'} height={260} />
+          </CardContent></Card>
+          <Card className="min-w-0"><CardContent className="p-4">
+            <p className="mb-3 text-sm font-semibold">Projects by stage</p>
+            {allProjects.length ? <MiniDonut data={projectSlices} center={allProjects.length} centerLabel="projects" /> : <p className="text-sm text-muted-foreground">No projects yet.</p>}
+          </CardContent></Card>
+        </div>
+      )}
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList>
+        <TabsList className="h-auto max-w-full flex-wrap justify-start">
           <TabsTrigger value="overview">{t('partnerships.aiAdvisor')}</TabsTrigger>
           <TabsTrigger value="projects">{t('partnerships.projects')}</TabsTrigger>
           <TabsTrigger value="requests">{t('partnerships.requests')}{requests.length > 0 && <Badge variant="destructive" className="ml-2 h-5 w-5 rounded-full p-0 text-xs">{requests.length}</Badge>}</TabsTrigger>

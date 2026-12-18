@@ -12,7 +12,10 @@ import {
   Moon,
   Monitor,
   Globe,
+  Compass,
+  Mail,
 } from 'lucide-react';
+import { emailUnderDevelopment } from '@/components/email/ConnectEmail';
 import { useAuth } from '@/contexts/AuthContext';
 import { useUniversity } from '@/contexts/UniversityContext';
 import { useLanguage, Language, languageNames } from '@/contexts/LanguageContext';
@@ -39,6 +42,30 @@ import {
 } from '@/components/ui/command';
 import { cn } from '@/lib/utils';
 import { NAV_GROUPS, groupForPath } from './navConfig';
+import { CommandPalette } from '@/components/layout/CommandPalette';
+import { startTour } from '@/components/tour/tourSteps';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+
+/** Permanent "Take the tour" control: replays the guided walkthrough. */
+function TourButton() {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={startTour}
+          data-tour="tour-button"
+          aria-label="Take the tour"
+          className="glass-pill flex h-10 shrink-0 items-center justify-center gap-1.5 px-2.5 text-sm font-medium text-primary transition hover:brightness-105 2xl:px-3.5"
+        >
+          <Compass className="h-4 w-4" />
+          <span className="hidden 2xl:inline">Tour</span>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>Take the tour</TooltipContent>
+    </Tooltip>
+  );
+}
 
 const LANGS: Language[] = ['en', 'tr', 'de', 'ar'];
 
@@ -134,6 +161,7 @@ function UserMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
+          data-tour="account"
           type="button"
           aria-label="Account menu"
           className="glass-pill flex h-10 w-10 items-center justify-center text-sm font-semibold text-primary"
@@ -180,6 +208,14 @@ function UserMenu() {
             ))}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        <DropdownMenuItem onClick={startTour}>
+          <Compass className="mr-2 h-4 w-4" />
+          Take the tour
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={emailUnderDevelopment}>
+          <Mail className="mr-2 h-4 w-4" />
+          Connect email
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={async () => {
@@ -223,7 +259,7 @@ export function Header() {
         </Link>
 
         {/* Windows — desktop segmented control */}
-        <nav aria-label="Windows" className="mx-auto hidden lg:block">
+        <nav aria-label="Windows" data-tour="windows" className="mx-auto hidden lg:block">
           <div className="glass-pill flex items-center gap-0.5 p-1">
             {NAV_GROUPS.map((g) => {
               const isActive = g.key === active.key;
@@ -232,6 +268,7 @@ export function Header() {
                 <NavLink
                   key={g.key}
                   to={g.items[0].to}
+                  data-tour-window={g.key}
                   className={cn(
                     'flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium transition-all',
                     isActive ? 'glass-active text-primary' : 'text-muted-foreground hover:text-foreground'
@@ -247,17 +284,19 @@ export function Header() {
 
         {/* Right cluster */}
         <div className="ml-auto flex items-center gap-2 lg:ml-0">
+          <CommandPalette />
+          <TourButton />
           {isMaster ? (
             <>
-              <div className="hidden sm:block">
+              <div className="hidden sm:block" data-tour="institution">
                 <UniversitySwitcher />
               </div>
-              <div className="sm:hidden">
+              <div className="sm:hidden" data-tour="institution">
                 <UniversitySwitcher compact />
               </div>
             </>
           ) : (
-            <div className="glass-pill hidden h-10 max-w-[16rem] items-center gap-2 pl-1.5 pr-3 text-sm sm:flex">
+            <div data-tour="institution" className="glass-pill hidden h-10 max-w-[16rem] items-center gap-2 pl-1.5 pr-3 text-sm sm:flex">
               <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">
                 {selectedUniversity ? initials(selectedUniversity.name) : '—'}
               </span>

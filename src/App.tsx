@@ -25,16 +25,21 @@ import Diagnostics from "./pages/Diagnostics";
 import DataLibrary from "./pages/DataLibrary";
 import AddUniversity from "./pages/AddUniversity";
 import Settings from "./pages/Settings";
+import DownloadApp from "./pages/DownloadApp";
+import EarlyWarning from "./pages/EarlyWarning";
+import Matchmaker from "./pages/Matchmaker";
 import NotFound from "./pages/NotFound";
+import { GuidedTour } from "@/components/tour/GuidedTour";
+import { ExplainerHost } from "@/components/explainer/ExplainerHost";
 
 const queryClient = new QueryClient();
 
 const App = () => (
-  <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+  <ThemeProvider attribute="class" defaultTheme="light" storageKey="iris-theme" enableSystem disableTransitionOnChange>
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <LanguageProvider>
-        <BrowserRouter>
+        <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "") || undefined}>
           <AuthProvider>
             <UniversityProvider>
               <Toaster />
@@ -43,6 +48,8 @@ const App = () => (
                 <Route path="/auth" element={<Auth />} />
                 <Route path="/register-university" element={<RegisterUniversity />} />
                 <Route path="/" element={<ProtectedRoute><MainLayout><Index /></MainLayout></ProtectedRoute>} />
+                <Route path="/early-warning" element={<ProtectedRoute><MainLayout><EarlyWarning /></MainLayout></ProtectedRoute>} />
+                <Route path="/matchmaker" element={<ProtectedRoute><MainLayout><Matchmaker /></MainLayout></ProtectedRoute>} />
                 <Route path="/profile" element={<ProtectedRoute><MainLayout><Profile /></MainLayout></ProtectedRoute>} />
                 <Route path="/partners" element={<ProtectedRoute><MainLayout><Partners /></MainLayout></ProtectedRoute>} />
                 <Route path="/mobility" element={<ProtectedRoute><MainLayout><Mobility /></MainLayout></ProtectedRoute>} />
@@ -56,8 +63,11 @@ const App = () => (
                 <Route path="/library" element={<ProtectedRoute><MainLayout><DataLibrary /></MainLayout></ProtectedRoute>} />
                 <Route path="/add-university" element={<ProtectedRoute><MainLayout><AddUniversity /></MainLayout></ProtectedRoute>} />
                 <Route path="/settings" element={<ProtectedRoute><MainLayout><Settings /></MainLayout></ProtectedRoute>} />
+                <Route path="/download" element={<ProtectedRoute><MainLayout><DownloadApp /></MainLayout></ProtectedRoute>} />
                 <Route path="*" element={<NotFound />} />
               </Routes>
+              <GuidedTour />
+              <ExplainerHost />
             </UniversityProvider>
           </AuthProvider>
         </BrowserRouter>

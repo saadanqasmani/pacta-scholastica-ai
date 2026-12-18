@@ -1,3 +1,4 @@
+import { PageHero, HeroStat } from '@/components/visual';
 import { useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -5,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Settings as SettingsIcon, Sparkles, ShieldCheck, Loader2, Plug, WifiOff, Cpu, Download, Trash2, XCircle } from 'lucide-react';
+import { Settings as SettingsIcon, Sparkles, Loader2, Plug, WifiOff, Cpu, Download, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useState as useStateReact } from 'react';
 import { Progress } from '@/components/ui/progress';
 import { toast } from 'sonner';
@@ -13,13 +14,14 @@ import { getAIConfig, saveAIConfig, testAIConnection, AIConfig, AIProvider } fro
 import { CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL } from '@/lib/claudeClient';
 import { resetDemoData } from '@/data/demoSeed';
 import { RefreshCw } from 'lucide-react';
+import { ConnectEmailCard } from '@/components/email/ConnectEmail';
 
 const PROVIDER_INFO: Record<Exclude<AIProvider, 'none'>, { label: string; defaultModel: string; keyHint: string; keyUrl: string }> = {
   claude: {
     label: 'Claude (Anthropic)',
     defaultModel: DEFAULT_CLAUDE_MODEL,
-    keyHint: 'Create a key in the Claude Console under API keys',
-    keyUrl: 'https://platform.claude.com/settings/keys',
+    keyHint: 'Connected through the IRIS server',
+    keyUrl: '',
   },
   gemini: {
     label: 'Google Gemini',
@@ -71,21 +73,8 @@ function LocalAICard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (!ai) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Cpu className="h-5 w-5" /> IRIS Local AI (offline GPT)
-          </CardTitle>
-          <CardDescription>
-            Available in the IRIS desktop app — run a real language model on this computer, fully
-            offline.
-          </CardDescription>
-        </CardHeader>
-      </Card>
-    );
-  }
+  // The offline model only runs inside the desktop app.
+  if (!ai) return null;
 
   const installed = status?.installed ?? [];
   const active = status?.active ?? null;
@@ -99,7 +88,7 @@ function LocalAICard() {
         </CardTitle>
         <CardDescription>
           A real language model running on this computer. One-time download while online — after
-          that, Ask IRIS works with genuine AI completely offline, and your data never leaves this
+          that, Otto works with genuine AI completely offline, and your data never leaves this
           machine.{status?.totalRamGB ? ` Detected RAM: ${status.totalRamGB} GB.` : ''}
         </CardDescription>
       </CardHeader>
@@ -109,13 +98,13 @@ function LocalAICard() {
             <Badge className="bg-green-100 text-green-800 border-green-300" variant="outline">
               Ready
             </Badge>
-            Model installed: <span className="font-medium">{active}</span> — Ask IRIS now answers
+            Model installed: <span className="font-medium">{active}</span> — Otto now answers
             with the local AI.
           </div>
         ) : (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Badge variant="outline">No model installed</Badge>
-            Ask IRIS currently uses the built-in retrieval engine.
+            Otto currently uses the built-in retrieval engine.
           </div>
         )}
 
@@ -208,142 +197,69 @@ export default function Settings() {
     }));
   };
 
+  // Users choose only Online or Offline. Which model or service answers is
+  // decided by IRIS's server and never shown (Saadan's rule).
+  const online = config.provider !== 'none';
+
   const handleSave = () => {
     saveAIConfig(config);
-    toast.success(
-      config.provider === 'none'
-        ? 'Using the IRIS built-in engine — all AI features work offline.'
-        : `Cloud AI connected: ${PROVIDER_INFO[config.provider].label}. IRIS falls back to the built-in engine when offline.`
-    );
+    toast.success(online ? 'Saved: Otto answers online when there is a connection.' : 'Saved: Otto stays offline. Every feature keeps working.');
   };
 
   const handleTest = async () => {
     setTesting(true);
     try {
       const res = await testAIConnection(config);
-      if (res.ok) toast.success(res.message);
-      else toast.error(res.message);
+      if (res.ok) toast.success('Online: Otto is connected.');
+      else toast.error('Otto could not connect right now. He will answer offline until it works again.');
     } finally {
       setTesting(false);
     }
   };
 
-  const info = config.provider !== 'none' ? PROVIDER_INFO[config.provider] : null;
-
   return (
     <div className="space-y-6 max-w-3xl">
-      <div>
-        <h1 className="text-3xl font-bold flex items-center gap-2">
-          <SettingsIcon className="h-7 w-7 text-primary" />
-          Settings
-        </h1>
-        <p className="text-muted-foreground">Configure how IRIS works on this computer.</p>
-      </div>
+      <PageHero icon={SettingsIcon} title="Settings" subtitle="Choose how Otto answers, and manage the sample data." tone="slate">
+        <HeroStat icon={Sparkles} value={online ? 'Online' : 'Offline'} label="Otto" tone="violet" />
+      </PageHero>
 
       <LocalAICard />
 
-      <Card className="border-l-4 border-l-primary">
-        <CardContent className="py-3 flex items-center gap-2 text-sm">
-          <ShieldCheck className="h-4 w-4 text-primary shrink-0" />
-          Every AI feature (Ask IRIS, health analysis, partner recommendations, MOU suggestions, forecasts)
-          works offline with IRIS's built-in engine. Link Claude below for expert-level answers whenever
-          you are online — on this device and in the IRIS phone app. If the connection drops, IRIS falls
-          back to the built-in engine automatically.
-        </CardContent>
-      </Card>
+      <ConnectEmailCard />
 
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5" /> Cloud AI
+            <Sparkles className="h-5 w-5" /> Otto
           </CardTitle>
           <CardDescription>
-            Link Claude with your own API key for the strongest answers, analysis and forecasts — on this
-            computer and on the IRIS phone app. The key is stored only on this device. Gemini and ChatGPT
-            are also supported.
+            Online, Otto answers through IRIS&apos;s own server: nothing to install and no key to paste.
+            Offline, or whenever there is no connection, every feature keeps working with IRIS&apos;s
+            built-in engine.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-1">
-            <Label>Provider</Label>
-            <Select value={config.provider} onValueChange={(v) => handleProviderChange(v as AIProvider)}>
-              <SelectTrigger>
+            <Label htmlFor="ai-provider">Mode</Label>
+            <Select value={online ? 'claude' : 'none'} onValueChange={(v) => handleProviderChange(v as AIProvider)}>
+              <SelectTrigger id="ai-provider">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
+                <SelectItem value="claude">Online (recommended)</SelectItem>
                 <SelectItem value="none">
                   <span className="flex items-center gap-2">
-                    <WifiOff className="h-4 w-4" /> IRIS built-in engine — offline (default)
+                    <WifiOff className="h-4 w-4" /> Offline only
                   </span>
                 </SelectItem>
-                <SelectItem value="claude">Claude (Anthropic) — recommended</SelectItem>
-                <SelectItem value="gemini">Google Gemini (free tier available)</SelectItem>
-                <SelectItem value="openai">ChatGPT (OpenAI)</SelectItem>
               </SelectContent>
             </Select>
           </div>
 
-          {info && (
-            <>
-              <div className="space-y-1">
-                <Label>API key</Label>
-                <Input
-                  type="password"
-                  value={config.apiKey}
-                  onChange={(e) => set('apiKey', e.target.value)}
-                  placeholder="Paste your API key"
-                />
-                <p className="text-xs text-muted-foreground">
-                  {info.keyHint} —{' '}
-                  <a href={info.keyUrl} target="_blank" rel="noreferrer" className="underline">
-                    {info.keyUrl}
-                  </a>
-                </p>
-              </div>
-              {config.provider === 'claude' ? (
-                <div className="space-y-1">
-                  <Label>Model</Label>
-                  <Select value={config.model || DEFAULT_CLAUDE_MODEL} onValueChange={(v) => set('model', v)}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {CLAUDE_MODELS.map((m) => (
-                        <SelectItem key={m.id} value={m.id}>
-                          {m.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-xs text-muted-foreground">
-                    {CLAUDE_MODELS.find((m) => m.id === (config.model || DEFAULT_CLAUDE_MODEL))?.detail}
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <Label>Model</Label>
-                  <Input
-                    value={config.model}
-                    onChange={(e) => set('model', e.target.value)}
-                    placeholder={info.defaultModel}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Leave as <Badge variant="outline">{info.defaultModel}</Badge> unless you know you want a
-                    different model.
-                  </p>
-                </div>
-              )}
-            </>
-          )}
-
-          <div className="flex gap-2 justify-end">
-            {info && (
-              <Button variant="outline" onClick={handleTest} disabled={testing || !config.apiKey}>
-                {testing ? (
-                  <Loader2 className="h-4 w-4 animate-spin mr-1" />
-                ) : (
-                  <Plug className="h-4 w-4 mr-1" />
-                )}
+          <div className="flex flex-wrap gap-2 justify-end">
+            {online && (
+              <Button variant="outline" onClick={handleTest} disabled={testing}>
+                {testing ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <Plug className="h-4 w-4 mr-1" />}
                 Test connection
               </Button>
             )}

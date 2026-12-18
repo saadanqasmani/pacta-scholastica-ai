@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
+import { HOME_ID } from '@/data/demoSeed';
 
 const STEPS = [
   { id: 1, title: 'Basic Information', description: 'University name and location' },
@@ -45,7 +46,7 @@ interface IOManager {
 export default function RegisterUniversity() {
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { user, profile, refreshProfile, isLoading: authLoading } = useAuth();
+  const { user, profile, refreshProfile, updateProfile, isLoading: authLoading } = useAuth();
   
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -316,6 +317,13 @@ export default function RegisterUniversity() {
           </div>
           <h1 className="text-2xl font-bold">University Registration</h1>
           <p className="text-muted-foreground">Complete your institution profile to join IRIS</p>
+          <Button
+            variant="link"
+            className="h-auto p-0 text-sm"
+            onClick={() => updateProfile({ university_id: HOME_ID })}
+          >
+            Skip for now and explore the sample network
+          </Button>
         </div>
 
         {/* Progress */}

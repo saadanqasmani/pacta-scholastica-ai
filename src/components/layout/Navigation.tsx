@@ -11,7 +11,7 @@ export function Navigation() {
   if (active.items.length < 2) return null;
 
   return (
-    <nav aria-label={active.label} className="mx-auto mt-3 max-w-[1400px] px-3 md:px-4">
+    <nav aria-label={active.label} data-tour="tabs" className="mx-auto mt-3 max-w-[1400px] px-3 md:px-4">
       <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
         {active.items.map((item) => {
           const isActive = pathname === item.to;
@@ -20,6 +20,7 @@ export function Navigation() {
             <NavLink
               key={item.to}
               to={item.to}
+              data-tour-tab={item.to}
               className={cn(
                 'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-medium transition-all',
                 isActive
@@ -45,6 +46,7 @@ export function MobileTabBar() {
   return (
     <nav
       aria-label="Windows"
+      data-tour="windows"
       className="pb-safe fixed inset-x-0 bottom-0 z-40 px-3 lg:hidden"
     >
       <div className="glass-strong mx-auto flex max-w-md items-stretch justify-between rounded-[26px] p-1.5">
@@ -56,6 +58,7 @@ export function MobileTabBar() {
               key={g.key}
               to={g.items[0].to}
               aria-label={g.label}
+              data-tour-window={g.key}
               className={cn(
                 'flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-[20px] py-1.5 text-[10.5px] font-medium transition-all',
                 isActive ? 'glass-active text-primary' : 'text-muted-foreground active:scale-95'

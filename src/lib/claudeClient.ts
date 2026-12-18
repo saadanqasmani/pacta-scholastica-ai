@@ -1,16 +1,19 @@
 /**
- * Claude API client for IRIS.
+ * Claude for the IRIS web edition.
  *
- * Runs directly from the app (desktop, browser or the Android WebView) with
- * the user's own API key, which is stored only on their device. The SDK is
- * loaded lazily so it costs nothing until Claude is actually used.
+ * The browser never holds an API key. Every request goes to the site's own
+ * route, /api/iris/claude, which checks the visitor's IRIS access, applies
+ * limits, and calls Claude with the key kept in the server's environment
+ * (ANTHROPIC_API_KEY on Vercel). The route owns the request shape too: it
+ * accepts only the models below and caps the output, so this file cannot be
+ * used to spend the key on anything IRIS does not need.
  *
- * Defaults follow current API guidance: Claude Opus 5.5, adaptive thinking
- * (always on for this model family), effort set explicitly, and server-side
- * refusal fallbacks enabled on the models that support them.
+ * The route answers with newline-delimited JSON:
+ *   {"delta":"..."}       a piece of text as it is written
+ *   {"done":true,"model":"..."}
+ *   {"error":"...","code":"..."}
  */
-import type Anthropic from '@anthropic-ai/sdk';
-import type { BetaMessage, BetaMessageParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
+import { siteApi } from '@/lib/siteApi';
 
 export interface ClaudeModelOption {
   id: string;
@@ -23,133 +26,120 @@ export const CLAUDE_MODELS: ClaudeModelOption[] = [
   {
     id: 'claude-opus-5-5',
     label: 'Claude Opus 5.5 — most capable (default)',
-    detail: 'Best analysis and recommendations · $4 / $20 per million tokens',
+    detail: 'Best analysis and recommendations',
   },
   {
     id: 'claude-sonnet-5-5',
     label: 'Claude Sonnet 5.5 — fast and capable',
-    detail: 'Quicker answers at half the price · $2 / $10 per million tokens',
+    detail: 'Quicker answers for everyday questions',
   },
   {
     id: 'claude-haiku-5-5',
-    label: 'Claude Haiku 5.5 — fastest, lowest cost',
-    detail: 'Instant replies for simple questions · $0.10 / $0.50 per million tokens',
+    label: 'Claude Haiku 5.5 — fastest',
+    detail: 'Instant replies for simple questions',
   },
 ];
 
 export const DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5';
 
-/** Models that accept the server-side refusal fallback ("default" routing). */
-const FALLBACK_CAPABLE = new Set(['claude-opus-5-5', 'claude-sonnet-5-5']);
-
-export type ClaudeTurn = BetaMessageParam;
+export interface ClaudeTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
 
 export interface ClaudeRequest {
-  apiKey: string;
   model: string;
   system: string;
   messages: ClaudeTurn[];
   /** Output ceiling; adaptive thinking counts toward it, so keep it generous. */
   maxTokens?: number;
-  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+  effort?: 'low' | 'medium' | 'high';
 }
 
-/** Thrown when Claude declines a request (stop_reason "refusal"). */
-export class ClaudeRefusalError extends Error {
-  constructor(public category: string | null) {
-    super('Claude declined this request.');
-    this.name = 'ClaudeRefusalError';
+const ENDPOINT = siteApi('/api/iris/claude');
+
+/** Which provider and model wrote the last answer (the route tries several in turn). */
+export let lastAnswer: { provider: string; model: string } = { provider: '', model: '' };
+
+/** A failure the route described, with a sentence a person can act on. */
+export class ClaudeError extends Error {
+  constructor(message: string, public code: string) {
+    super(message);
+    this.name = 'ClaudeError';
   }
 }
 
-let sdkPromise: Promise<typeof import('@anthropic-ai/sdk')> | null = null;
-const loadSdk = () => (sdkPromise ??= import('@anthropic-ai/sdk'));
+async function run(req: ClaudeRequest, onText?: (delta: string) => void): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(req),
+    });
+  } catch {
+    throw new ClaudeError('Could not reach IRIS AI. Check the internet connection.', 'network');
+  }
 
-async function client(apiKey: string): Promise<Anthropic> {
-  const { default: AnthropicCtor } = await loadSdk();
-  return new AnthropicCtor({
-    apiKey,
-    // The key belongs to the person using this app and lives only on their
-    // device; requests go straight from the app to Anthropic.
-    dangerouslyAllowBrowser: true,
-    maxRetries: 2,
-  });
-}
+  if (!res.ok || !res.body) {
+    let message = `IRIS AI is temporarily unavailable (error ${res.status}).`;
+    let code = 'http';
+    try {
+      const data = await res.json();
+      if (data?.error) message = String(data.error);
+      if (data?.code) code = String(data.code);
+    } catch {
+      // keep the generic sentence
+    }
+    throw new ClaudeError(message, code);
+  }
 
-function params(req: ClaudeRequest) {
-  return {
-    model: req.model,
-    max_tokens: Math.max(1024, req.maxTokens ?? 16000),
-    system: req.system,
-    messages: req.messages,
-    output_config: { effort: req.effort ?? 'medium' },
-    ...(FALLBACK_CAPABLE.has(req.model)
-      ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const }
-      : {}),
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let text = '';
+
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    const event = JSON.parse(line) as { delta?: string; done?: boolean; error?: string; code?: string; provider?: string; model?: string };
+    if (event.done) lastAnswer = { provider: event.provider ?? 'claude', model: event.model ?? '' };
+    if (event.error) throw new ClaudeError(event.error, event.code ?? 'stream');
+    if (event.delta) {
+      text += event.delta;
+      onText?.(event.delta);
+    }
   };
-}
 
-function textOf(message: BetaMessage): string {
-  if (message.stop_reason === 'refusal') {
-    const details = (message as { stop_details?: { category?: string | null } | null }).stop_details;
-    throw new ClaudeRefusalError(details?.category ?? null);
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buffer.indexOf('\n')) >= 0) {
+      handle(buffer.slice(0, nl));
+      buffer = buffer.slice(nl + 1);
+    }
   }
-  const text = message.content
-    .filter((b): b is Extract<typeof b, { type: 'text' }> => b.type === 'text')
-    .map((b) => b.text)
-    .join('')
-    .trim();
-  if (!text) throw new Error('Claude returned an empty response.');
-  return text;
+  handle(buffer + decoder.decode());
+
+  const trimmed = text.trim();
+  if (!trimmed) throw new ClaudeError('Claude returned an empty response. Try again.', 'empty');
+  return trimmed;
 }
 
 /** One complete response (used for structured analyses that return JSON). */
-export async function claudeComplete(req: ClaudeRequest): Promise<string> {
-  const c = await client(req.apiKey);
-  const message = await c.beta.messages.create(params(req));
-  return textOf(message);
+export function claudeComplete(req: ClaudeRequest): Promise<string> {
+  return run(req);
 }
 
 /** Streamed response: `onText` receives each text delta as it arrives. */
-export async function claudeStream(
-  req: ClaudeRequest,
-  onText: (delta: string) => void
-): Promise<string> {
-  const c = await client(req.apiKey);
-  const stream = c.beta.messages.stream(params(req));
-  stream.on('text', (delta) => onText(delta));
-  const message = await stream.finalMessage();
-  return textOf(message);
+export function claudeStream(req: ClaudeRequest, onText: (delta: string) => void): Promise<string> {
+  return run(req, onText);
 }
 
-/** Translate SDK errors into a sentence a non-developer can act on. */
+/** The route already words its errors for people; anything else gets a plain sentence. */
 export async function describeClaudeError(err: unknown): Promise<string> {
-  if (err instanceof ClaudeRefusalError) {
-    return 'Claude declined this request. Try rephrasing it.';
-  }
-  const { default: A } = await loadSdk();
-  if (err instanceof A.AuthenticationError) {
-    return 'The Claude API key was rejected. Check that it was copied completely in Settings.';
-  }
-  if (err instanceof A.PermissionDeniedError) {
-    return 'This API key does not have access to the selected model. Pick another model in Settings.';
-  }
-  if (err instanceof A.NotFoundError) {
-    return 'The selected Claude model was not found for this key. Pick another model in Settings.';
-  }
-  if (err instanceof A.RateLimitError) {
-    return 'Claude rate limit reached. Wait a moment, or check the plan limits in the Claude Console.';
-  }
-  if (err instanceof A.BadRequestError) {
-    return /credit|billing|balance/i.test(err.message)
-      ? 'The Claude account has no remaining credit. Add credit in the Claude Console (Plans & Billing).'
-      : `Claude rejected the request: ${err.message}`;
-  }
-  if (err instanceof A.APIConnectionError) {
-    return 'Could not reach Claude. Check the internet connection.';
-  }
-  if (err instanceof A.APIError) {
-    return `Claude is temporarily unavailable (error ${err.status ?? 'unknown'}). Try again shortly.`;
-  }
-  return err instanceof Error ? err.message : 'Claude request failed.';
+  if (err instanceof ClaudeError) return err.message;
+  return err instanceof Error ? err.message : 'The AI request failed.';
 }

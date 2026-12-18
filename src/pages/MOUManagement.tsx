@@ -17,6 +17,8 @@ import { MOU, MOUClause, University } from '@/types/database';
 import { ClauseEditor } from '@/components/mou/ClauseEditor';
 import { StatusWorkflow, StatusTimeline } from '@/components/mou/StatusWorkflow';
 import { useToast } from '@/hooks/use-toast';
+import { PageHero, HeroStat, MiniDonut, BarList, MoreDetails, type Tone } from '@/components/visual';
+import { TONE } from '@/components/visual/tones';
 
 const COOPERATION_SCOPES = [
   { id: 'student_exchange', labelKey: 'mou.scope.studentExchange' },
@@ -294,14 +296,14 @@ export default function MOUManagement() {
   if (!partner) {
     return (
       <div className="space-y-6 animate-fade-in">
-        <div className="space-y-2">
-          <h1 className="text-3xl font-semibold tracking-tight">{t('mou.title')}</h1>
-          <p className="text-muted-foreground">{t('mou.subtitle')}</p>
-        </div>
+        <PageHero icon={FileText} title={t('mou.title')} subtitle="Draft, negotiate and sign agreements with partners." tone="violet">
+          <HeroStat icon={Handshake} value={existingPartners.length} label="partners" tone="violet" />
+          <HeroStat icon={Building2} value={newUniversities.length} label="new options" tone="blue" />
+        </PageHero>
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2"><Globe className="h-5 w-5" />{t('mou.selectPartner')}</CardTitle>
-            <CardDescription>{t('mou.selectPartnerDesc')}</CardDescription>
+            <MoreDetails label="How it works"><p>{t('mou.selectPartnerDesc')}</p></MoreDetails>
           </CardHeader>
           <CardContent className="space-y-4">
             <Select value="" onValueChange={(value) => {
@@ -360,10 +362,10 @@ export default function MOUManagement() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="space-y-2">
-        <h1 className="text-3xl font-semibold tracking-tight">{t('mou.title')}</h1>
-        <p className="text-muted-foreground">{t('mou.subtitle')}</p>
-      </div>
+      <PageHero icon={FileText} title={t('mou.title')} subtitle={<>Agreement with <b className="text-foreground">{partner.name}</b></>} tone="violet">
+        <HeroStat icon={CheckCircle} value={status.replace('_', ' ')} label="status" tone={isSigned ? 'emerald' : 'amber'} />
+        <HeroStat icon={Globe} value={cooperationScope.length} label="scope areas" tone="violet" />
+      </PageHero>
       <Card className="border-l-4 border-l-primary">
         <CardContent className="py-6">
           <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
@@ -612,6 +614,16 @@ function ExistingMOUsList({ universityId, universities, onSelectMOU, existingPar
     return scope ? t(scope.labelKey) : scopeId;
   };
 
+  const STATUS_TONE: Record<string, Tone> = { accepted: 'emerald', pending: 'amber', revised: 'sky', counter_proposed: 'sky', draft: 'slate', rejected: 'rose' };
+  const statusCounts = new Map<string, number>();
+  mous.forEach(m => statusCounts.set(m.status, (statusCounts.get(m.status) ?? 0) + 1));
+  const statusSlices = [...statusCounts.entries()].map(([k, value]) => ({
+    label: k === 'accepted' ? 'signed' : k.replace('_', ' '), value, tone: STATUS_TONE[k] ?? 'slate',
+  }));
+  const scopeCounts = new Map<string, number>();
+  mous.forEach(m => (m.cooperation_scope ?? []).forEach(sc => scopeCounts.set(sc, (scopeCounts.get(sc) ?? 0) + 1)));
+  const scopeBars = [...scopeCounts.entries()].sort((a, b) => b[1] - a[1]).map(([id, value]) => ({ label: getScopeLabel(id), value }));
+
   if (isLoading) return <Card><CardContent className="flex items-center justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></CardContent></Card>;
   if (mous.length === 0) return null;
 
@@ -620,9 +632,15 @@ function ExistingMOUsList({ universityId, universities, onSelectMOU, existingPar
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2"><FileText className="h-5 w-5" />{t('mou.existingMOUs')}<Badge variant="outline" className="ml-2">{mous.length}</Badge></CardTitle>
-          <CardDescription>View and manage existing MOUs with cooperation scope details</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 rounded-xl border bg-white/60 p-4 sm:grid-cols-2">
+            <MiniDonut data={statusSlices} center={mous.length} centerLabel="MOUs" />
+            <div className="min-w-0">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Top cooperation areas</p>
+              {scopeBars.length ? <BarList data={scopeBars} tone="violet" limit={5} /> : <p className="text-sm text-muted-foreground">No scope set yet.</p>}
+            </div>
+          </div>
           {selectedMouIds.length > 0 && (
             <div className="flex items-center justify-between p-3 bg-primary/10 rounded-lg border border-primary/20 animate-fade-in">
               <div className="flex items-center gap-2"><Checkbox checked={selectedMouIds.length === filteredMous.length} onCheckedChange={toggleSelectAll} /><span className="text-sm font-medium">{selectedMouIds.length} selected</span></div>
@@ -650,7 +668,7 @@ function ExistingMOUsList({ universityId, universities, onSelectMOU, existingPar
               const partnerInfo = getPartnerInfo(mou);
               const isExistingPartner = existingPartnerIds.has(partnerInfo.id);
               return (
-                <div key={mou.id} className={`flex flex-col p-3 rounded-lg border hover:bg-muted/50 cursor-pointer transition-colors ${selectedMouIds.includes(mou.id) ? 'bg-primary/5 border-primary/30' : ''}`} onClick={() => onSelectMOU(mou.id)}>
+                <div key={mou.id} style={{ borderLeftColor: TONE[STATUS_TONE[mou.status] ?? 'slate'].stroke }} className={`flex flex-col p-3 rounded-lg border border-l-4 hover:bg-muted/50 cursor-pointer transition-colors ${selectedMouIds.includes(mou.id) ? 'bg-primary/5 border-primary/30' : ''}`} onClick={() => onSelectMOU(mou.id)}>
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <Checkbox checked={selectedMouIds.includes(mou.id)} onCheckedChange={() => {}} onClick={(e) => toggleSelectMou(mou.id, e)} />

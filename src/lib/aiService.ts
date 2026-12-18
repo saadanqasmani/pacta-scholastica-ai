@@ -3,8 +3,10 @@
  *
  * Re-implements ai-evaluate, ai-chat, market-intelligence, mou-suggest,
  * partner-advisor, partnership-analysis, parse-transcript,
- * special-case-analyze and document-requirements by calling the user's own
- * AI provider (Gemini or OpenAI) directly from the browser. Context data
+ * special-case-analyze and document-requirements. On the web edition Claude
+ * is the default and is reached through the site's server route (the key
+ * never reaches the browser); Gemini or OpenAI can still be used with the
+ * visitor's own key, called directly from the browser. Context data
  * that the edge functions fetched from Postgres is read from the local
  * Dexie database instead. Response shapes match the edge functions exactly.
  */
@@ -63,7 +65,15 @@ export function getAIConfig(): AIConfig {
   } catch {
     // fall through to default
   }
-  return { provider: 'none', apiKey: '', model: '' };
+  // Web edition: Claude through the site's server is ready out of the box.
+  return { provider: 'claude', apiKey: '', model: '' };
+}
+
+/** Whether a provider can be called right now (Claude needs no key here). */
+export function providerReady(cfg: AIConfig): boolean {
+  if (cfg.provider === 'none') return false;
+  if (cfg.provider === 'claude') return true;
+  return !!cfg.apiKey;
 }
 
 export function saveAIConfig(cfg: AIConfig): void {
@@ -71,7 +81,7 @@ export function saveAIConfig(cfg: AIConfig): void {
 }
 
 const NOT_CONFIGURED_MESSAGE =
-  'AI is not configured or you are offline. The app works fully without AI — connect ChatGPT or Gemini in Settings to enable AI features.';
+  'AI is switched off or you are offline. IRIS keeps working with its built-in engine; turn Claude back on in Settings for AI answers.';
 
 // ---------------------------------------------------------------------------
 // Provider calls
@@ -189,7 +199,6 @@ async function callAI(
     // Sampling parameters (temperature) are not accepted by current Claude
     // models; JSON shape is enforced by the prompts and parseJsonResponse.
     return claudeComplete({
-      apiKey: cfg.apiKey,
       model: resolveModel(cfg),
       system: systemPrompt,
       messages: [{ role: 'user', content: userPrompt }],
@@ -203,7 +212,7 @@ async function callAI(
 
 export async function testAIConnection(cfg: AIConfig): Promise<{ ok: boolean; message: string }> {
   if (cfg.provider === 'none') return { ok: false, message: 'No AI provider selected.' };
-  if (!cfg.apiKey) return { ok: false, message: 'API key is missing.' };
+  if (!providerReady(cfg)) return { ok: false, message: 'API key is missing.' };
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return { ok: false, message: 'You are offline. Connect to the internet to use AI features.' };
   }
@@ -1081,27 +1090,23 @@ Format your response as a JSON object with this structure (return ONLY valid JSO
 
 
 // ---------------------------------------------------------------------------
-// Ask IRIS — conversational assistant
+// Ask Otto: conversational assistant (personality in lib/otto.ts)
 // ---------------------------------------------------------------------------
 
-export type AskIrisSource = 'claude' | 'cloud' | 'local-llm' | 'engine';
+export type AskIrisSource = 'device' | 'claude' | 'cloud' | 'local-llm' | 'engine';
 
 export interface AskIrisResult {
   response: string;
   source: AskIrisSource;
   /** Set when a configured cloud provider failed and IRIS fell back. */
   notice?: string;
+  /** Who wrote the answer, e.g. "groq/openai/gpt-oss-120b" or "engine". */
+  provider?: string;
+  /** What the offline brain understood the question to be. */
+  intent?: string;
 }
 
-const IRIS_SYSTEM_PROMPT = `You are IRIS, the intelligence layer of the International Relations Intelligent System — software that international offices at universities use to manage partnerships, MOUs, student mobility and recruitment.
 
-How you work:
-- Ground every answer in the CONTEXT block attached to the user's latest message: the institution's live data, its IMG/IPI assessment and forecasts, and passages retrieved from its Data Library (institutional documents and a curated literature collection on internationalization).
-- Frame advice through the IMG/IPI framework when it is relevant: IMG measures the internationalization gap across Information Asymmetry (IA), Workflow Fragmentation (WF) and Digital Infrastructure Deficit (DID); IPI measures capacity to respond through Leadership Commitment (LC) and faculty Readiness (RF). Refer to the institution's quadrant and its forecast deltas when recommending priorities.
-- When a recommendation draws on a publication in the context, name it briefly, e.g. (Knight, 2004) or (Erasmus+ Programme Guide). Only cite works that appear in the context.
-- Never invent numbers, institutions or citations. If the context lacks what the question needs, say what is missing and which IRIS module would provide it.
-- Be concise and practical. Write plain text: short paragraphs and lists that start with "- ". Do not use markdown headings, bold or tables.
-- Reply in the same language the user writes in.`;
 
 /**
  * Answer a chat question. Order: Claude (streamed, with conversation memory)
@@ -1118,10 +1123,45 @@ export async function askIris(
   const universityId = body.university_id ? String(body.university_id) : null;
   let notice: string | undefined;
 
-  if (cfg.provider === 'claude' && cfg.apiKey && online) {
+  // Otto on this device comes first once the visitor has turned it on and it
+  // has loaded: no outside service sees the question. If it fails, carry on.
+  const device = await import('@/lib/deviceModel');
+  if (device.isDeviceModelReady()) {
+    let streamed = '';
     try {
-      const { buildChatContext } = await import('@/lib/localEngine');
-      const context = await buildChatContext(universityId, question);
+      const { isSmallTalk } = await import('@/lib/otto');
+      const response = await device.askDeviceModel(
+        {
+          question,
+          universityId,
+          universityName: body.university_name ? String(body.university_name) : undefined,
+          history: body.history,
+          smallTalk: isSmallTalk(question),
+        },
+        (delta) => {
+          streamed += delta;
+          onText?.(delta);
+        }
+      );
+      return { response, source: 'device', provider: `device/${device.deviceModelLabel()}` };
+    } catch (err) {
+      console.warn('[IRIS] Otto on this device failed, using the next tier:', err);
+      // Part of an answer already showed: keep it rather than start a second one.
+      if (streamed.trim()) return { response: streamed.trim(), source: 'device', provider: `device/${device.deviceModelLabel()}/partial` };
+    }
+  }
+
+  if (cfg.provider === 'claude' && online) {
+    try {
+      const { ottoSystemPrompt, isSmallTalk, needsData } = await import('@/lib/otto');
+      // Small talk and general questions get a reply in character, with no data lookup.
+      const { mentionsUniversity } = await import('@/lib/localEngine');
+      const small = isSmallTalk(question) || (!needsData(question) && !(await mentionsUniversity(question)));
+      let context = '';
+      if (!small) {
+        const { buildChatContext } = await import('@/lib/localEngine');
+        context = await buildChatContext(universityId, question);
+      }
       const history: ClaudeTurn[] = (body.history ?? [])
         .filter((t) => t.content?.trim())
         .slice(-10)
@@ -1132,28 +1172,30 @@ export async function askIris(
         ...history,
         {
           role: 'user',
-          content: `CONTEXT (live IRIS data — current institution: ${String(body.university_name ?? 'not selected')}):\n${context}\n\nQUESTION: ${question}`,
+          content: small
+            ? question
+            : `BACKGROUND (your private notes, use silently; current institution: ${String(body.university_name ?? 'not selected')}):\n${context}\n\n---\n${question}`,
         },
       ];
       const req = {
-        apiKey: cfg.apiKey,
         model: resolveModel(cfg),
-        system: IRIS_SYSTEM_PROMPT,
+        system: ottoSystemPrompt(),
         messages,
-        maxTokens: 16000,
+        maxTokens: small ? 1024 : 6000,
+        effort: small ? ('low' as const) : ('medium' as const),
       };
       const response = onText ? await claudeStream(req, onText) : await claudeComplete(req);
-      return { response, source: 'claude' };
+      const { lastAnswer } = await import('@/lib/claudeClient');
+      return { response, source: 'claude', provider: [lastAnswer.provider, lastAnswer.model].filter(Boolean).join('/') };
     } catch (err) {
-      notice = await describeClaudeError(err);
-      console.warn('[IRIS] Claude failed for Ask IRIS, falling back:', err);
+      // Fall back quietly: the user gets Otto's offline answer, never an error.
+      console.warn('[IRIS] Claude failed for Ask Otto, using the offline engine:', await describeClaudeError(err), err);
     }
   } else if (cfg.provider !== 'none' && cfg.provider !== 'claude' && cfg.apiKey && online) {
     try {
       const data = (await aiChat(cfg, body)) as { response: string };
       if (data?.response) return { response: data.response, source: 'cloud' };
     } catch (err) {
-      notice = err instanceof Error ? err.message : 'Cloud AI request failed.';
       console.warn('[IRIS] Cloud AI failed for Ask IRIS, falling back:', err);
     }
   }
@@ -1169,8 +1211,8 @@ export async function askIris(
   }
 
   const { runLocalEngine } = await import('@/lib/localEngine');
-  const data = (await runLocalEngine('ai-chat', body)) as { response: string };
-  return { response: data.response, source: 'engine', notice };
+  const data = (await runLocalEngine('ai-chat', body)) as { response: string; intent?: string };
+  return { response: data.response, source: 'engine', notice, provider: 'offline-brain', intent: data.intent };
 }
 
 // ---------------------------------------------------------------------------
@@ -1208,8 +1250,7 @@ export async function invokeLocalFunction(
   }
   const cfg = getAIConfig();
   const cloudConfigured =
-    cfg.provider !== 'none' &&
-    !!cfg.apiKey &&
+    providerReady(cfg) &&
     (typeof navigator === 'undefined' || navigator.onLine);
 
   // Cloud AI first when the user linked a provider and is online…

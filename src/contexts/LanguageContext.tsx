@@ -34,8 +34,11 @@ const translations: Record<Language, Record<string, string>> = {
     'nav.partnerAnalytics': 'Analytics',
     'nav.documentation': 'Documentation',
     'nav.diagnostics': 'IMG/IPI Diagnostics',
+    'nav.earlyWarning': 'Early Warning',
+    'nav.matchmaker': 'Matchmaker',
     'nav.library': 'Data Library',
     'nav.settings': 'Settings',
+    'nav.download': 'Download the app',
     
     // Dashboard
     'dashboard.title': 'Dashboard',
@@ -501,6 +504,17 @@ const translations: Record<Language, Record<string, string>> = {
     'auth.getStarted': 'Get started with IRIS',
     'auth.checkEmail': 'Check your email',
     'auth.verifyEmail': 'Please verify your email address to continue.',
+    'auth.accountCreated': 'Account created',
+    'auth.nextStep': 'Next, add your institution, or explore the sample network first.',
+    'auth.demoTitle': 'See IRIS in action',
+    'auth.demoBody': 'Open a complete sample institution with partners, MOUs, mobility, recruitment and its IMG/IPI diagnosis. Nothing to fill in.',
+    'auth.demoButton': 'Explore the sample network',
+    'auth.explainer': 'Watch the 3-minute explainer',
+    'auth.demoLoading': 'Opening the sample network...',
+    'auth.orOwn': 'or use your own institution',
+    'auth.newHere': 'New here? Create your account to set up your institution.',
+    'auth.localNote': 'Your account works on any device: your own IRIS data is saved privately to it, and only you can see it. The sample network stays in this browser.',
+    'register.skip': 'Skip for now and explore the sample network',
     
     // Common
     'common.loading': 'Loading...',
@@ -562,8 +576,11 @@ const translations: Record<Language, Record<string, string>> = {
     'nav.partnerAnalytics': 'Analitik',
     'nav.documentation': 'Belge Yönetimi',
     'nav.diagnostics': 'IMG/IPI Tanılama',
+    'nav.earlyWarning': 'Erken Uyarı',
+    'nav.matchmaker': 'Ortak Eşleştirme',
     'nav.library': 'Veri Kütüphanesi',
     'nav.settings': 'Ayarlar',
+    'nav.download': 'Uygulamayı indir',
     
     // Dashboard
     'dashboard.title': 'Gösterge Paneli',
@@ -1029,6 +1046,17 @@ const translations: Record<Language, Record<string, string>> = {
     'auth.getStarted': 'IRIS ile başlayın',
     'auth.checkEmail': 'E-postanızı kontrol edin',
     'auth.verifyEmail': 'Devam etmek için e-posta adresinizi doğrulayın.',
+    'auth.accountCreated': 'Hesap oluşturuldu',
+    'auth.nextStep': 'Şimdi kurumunuzu ekleyin ya da önce örnek ağı keşfedin.',
+    'auth.demoTitle': "IRIS'i çalışırken görün",
+    'auth.demoBody': 'Ortakları, mutabakat zaptları, hareketliliği, öğrenci alımı ve IMG/IPI tanısıyla eksiksiz bir örnek kurumu açın. Doldurulacak bir şey yok.',
+    'auth.demoButton': 'Örnek ağı keşfedin',
+    'auth.explainer': '3 dakikalık tanıtımı izleyin',
+    'auth.demoLoading': 'Örnek ağ açılıyor...',
+    'auth.orOwn': 'ya da kendi kurumunuzla devam edin',
+    'auth.newHere': 'Yeni misiniz? Kurumunuzu kurmak için hesabınızı oluşturun.',
+    'auth.localNote': "Hesabınız her cihazda çalışır: kendi IRIS verileriniz hesabınıza gizli olarak kaydedilir ve yalnızca siz görebilirsiniz. Örnek ağ bu tarayıcıda kalır.",
+    'register.skip': 'Şimdilik atla ve örnek ağı keşfet',
     
     // Common
     'common.loading': 'Yükleniyor...',
