@@ -312,3 +312,62 @@ export async function logOttoConversation(entry: {
     /* saving is best effort */
   }
 }
+
+// ---------------------------------------------------------------------------
+// Ask Otto chat history, private to each signed-in person
+// ---------------------------------------------------------------------------
+
+export interface SavedChat {
+  messages: unknown[];
+  updatedAt: string;
+}
+
+const chatKey = (userId: string) => `iris-otto-chat:${userId}`;
+
+/** This device's copy, then the account's copy if it is newer. */
+export async function loadOttoChat(userId: string): Promise<SavedChat | null> {
+  let local: SavedChat | null = null;
+  try {
+    const raw = localStorage.getItem(chatKey(userId));
+    if (raw) local = JSON.parse(raw) as SavedChat;
+  } catch {
+    local = null;
+  }
+  if (!isCloudUser(userId)) return local;
+  try {
+    const c = cloud();
+    if (!c) return local;
+    const { data } = await c.from('iris_otto_chats').select('messages, updated_at').eq('user_id', userId).maybeSingle();
+    if (data && (!local || data.updated_at > local.updatedAt)) {
+      const remote = { messages: (data.messages as unknown[]) ?? [], updatedAt: data.updated_at as string };
+      localStorage.setItem(chatKey(userId), JSON.stringify(remote));
+      return remote;
+    }
+  } catch {
+    /* offline: the device copy is enough */
+  }
+  return local;
+}
+
+/** Keeps the latest 120 messages on this device and, for online accounts, in the account. */
+export async function saveOttoChat(userId: string, messages: unknown[]): Promise<void> {
+  const chat: SavedChat = { messages: messages.slice(-120), updatedAt: new Date().toISOString() };
+  try {
+    if (chat.messages.length) localStorage.setItem(chatKey(userId), JSON.stringify(chat));
+    else localStorage.removeItem(chatKey(userId));
+  } catch {
+    /* storage full: skip */
+  }
+  if (!isCloudUser(userId)) return;
+  try {
+    const c = cloud();
+    if (!c) return;
+    if (chat.messages.length) {
+      await c.from('iris_otto_chats').upsert({ user_id: userId, messages: chat.messages, updated_at: chat.updatedAt });
+    } else {
+      await c.from('iris_otto_chats').delete().eq('user_id', userId);
+    }
+  } catch {
+    /* best effort */
+  }
+}

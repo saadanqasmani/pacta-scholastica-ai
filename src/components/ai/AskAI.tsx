@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, X, RotateCcw, Building2, WifiOff, Cloud } from 'lucide-react';
 import { useUniversity } from '@/contexts/UniversityContext';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { askIris, type AskIrisSource } from '@/lib/aiService';
 import { cn } from '@/lib/utils';
 import { OTTO, ottoStyle } from '@/lib/otto';
@@ -114,6 +115,40 @@ export function AskAI() {
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages]);
+
+  // Personal accounts keep their chat history (the sample account does not).
+  const { user } = useAuth();
+  const historyUser = user && user.email !== 'demo@iris.local' ? user.id : null;
+  const loadedFor = useRef<string | null>(null);
+  useEffect(() => {
+    loadedFor.current = null;
+    setMessages([]);
+    if (!historyUser) return;
+    let alive = true;
+    void import('@/lib/cloud').then(async ({ loadOttoChat }) => {
+      const saved = await loadOttoChat(historyUser);
+      if (!alive) return;
+      if (saved?.messages?.length) setMessages(saved.messages as Message[]);
+      loadedFor.current = historyUser;
+    });
+    return () => {
+      alive = false;
+    };
+  }, [historyUser]);
+  useEffect(() => {
+    if (!historyUser || loadedFor.current !== historyUser || messages.some((m) => m.streaming)) return;
+    const t = setTimeout(() => {
+      const keep = messages.map(({ role, content, source, notice, done }) => ({
+        role,
+        content,
+        source,
+        notice,
+        done: done ? (done === 'discarded' ? done : { ...done }) : undefined,
+      }));
+      void import('@/lib/cloud').then(({ saveOttoChat }) => saveOttoChat(historyUser, keep));
+    }, 800);
+    return () => clearTimeout(t);
+  }, [messages, historyUser]);
 
   useEffect(() => {
     if (isOpen) setTimeout(() => inputRef.current?.focus(), 150);
