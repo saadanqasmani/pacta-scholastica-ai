@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, X, RotateCcw, Building2, WifiOff, Cloud } from 'lucide-react';
+import { ArrowUp, X, RotateCcw, Building2, WifiOff, Cloud, Paperclip, FileText, Check } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useUniversity } from '@/contexts/UniversityContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -19,6 +20,20 @@ interface Message {
   /** A change Otto proposes, shown as a card to confirm. */
   proposal?: OttoProposal;
   done?: SaveResult | 'discarded';
+  /** Files attached to a user message. `saved` is set once in the Data Library. */
+  files?: { id: string; name: string; size: number; saved?: boolean }[];
+}
+
+const ATTACH_ACCEPT = '.pdf,.docx,.txt,.md,.csv,.json,.html,.htm';
+const MAX_FILE_MB = 15;
+const MAX_FILE_TEXT = 12000; // characters of file text sent with one question
+const SAVE_ASK = /\b(save|store|add|put|upload|keep|file)\b[^.?!]*\b(library|data library)\b|kütüphane(ye|ye kaydet)?|kitaplığa/i;
+
+/** A short offline look at a file: size and its opening sentences. */
+function quickLook(name: string, text: string, tr: boolean): string {
+  const words = text.split(/\s+/).filter(Boolean).length;
+  const opening = (text.replace(/\s+/g, ' ').match(/[^.!?]+[.!?]/g) ?? [text.slice(0, 300)]).slice(0, 3).join(' ').trim();
+  return tr ? `• ${name}: yaklaşık ${words} kelime. Başı: "${opening.slice(0, 400)}"` : `• ${name}: about ${words} words. It opens: "${opening.slice(0, 400)}"`;
 }
 
 const COPY = {
@@ -30,6 +45,15 @@ const COPY = {
     sub: 'Ask me anything: partnerships, students, your IMG/IPI, or international education in general.',
     placeholder: 'Message Otto…',
     thinking: 'Thinking',
+    attach: 'Attach a file',
+    summarise: 'What is in this file? Give me the key points.',
+    saveFile: 'Save to Data Library',
+    savedFile: 'In the Data Library',
+    tooBig: (n: string) => `${n} is over ${MAX_FILE_MB} MB.`,
+    savedReply: (n: number) => `done, ${n === 1 ? 'the file is' : `${n} files are`} in your Data Library now. I'll use ${n === 1 ? 'it' : 'them'} when you ask me things.`,
+    unreadable: (n: string) => `couldn't read ${n}. PDF, Word, text, CSV, JSON or HTML work best.`,
+    offlineLook: "I'm offline, so here's just a quick look:",
+    openLibrary: 'Open Data Library',
     suggestions: [
       'How does Harvard compare with Koç?',
       'Which partnerships are about to slip, and why?',
@@ -46,6 +70,15 @@ const COPY = {
     sub: 'Ortaklıklar, öğrenciler, IMG/IPI ya da genel olarak uluslararası eğitim: ne isterseniz sorun.',
     placeholder: "Otto'ya yazın…",
     thinking: 'Düşünüyor',
+    attach: 'Dosya ekle',
+    summarise: 'Bu dosyada ne var? Ana noktaları söyle.',
+    saveFile: 'Veri Kütüphanesine kaydet',
+    savedFile: 'Veri Kütüphanesinde',
+    tooBig: (n: string) => `${n} ${MAX_FILE_MB} MB'tan büyük.`,
+    savedReply: (n: number) => `tamam, ${n === 1 ? 'dosya' : `${n} dosya`} artık Veri Kütüphanenizde. soru sorduğunuzda kullanırım.`,
+    unreadable: (n: string) => `${n} okunamadı. PDF, Word, metin, CSV, JSON veya HTML en iyisi.`,
+    offlineLook: 'çevrimdışıyım, o yüzden sadece hızlı bir bakış:',
+    openLibrary: 'Veri Kütüphanesini aç',
     suggestions: [
       "Harvard, Koç ile nasıl karşılaştırılır?",
       'Hangi ortaklıklar zayıflamak üzere ve neden?',
@@ -106,6 +139,10 @@ export function AskAI() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [attachments, setAttachments] = useState<File[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const fileStore = useRef(new Map<string, File>());
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const { selectedUniversity } = useUniversity();
@@ -138,11 +175,12 @@ export function AskAI() {
   useEffect(() => {
     if (!historyUser || loadedFor.current !== historyUser || messages.some((m) => m.streaming)) return;
     const t = setTimeout(() => {
-      const keep = messages.map(({ role, content, source, notice, done }) => ({
+      const keep = messages.map(({ role, content, source, notice, done, files }) => ({
         role,
         content,
         source,
         notice,
+        files,
         done: done ? (done === 'discarded' ? done : { ...done }) : undefined,
       }));
       void import('@/lib/cloud').then(({ saveOttoChat }) => saveOttoChat(historyUser, keep));
@@ -154,25 +192,97 @@ export function AskAI() {
     if (isOpen) setTimeout(() => inputRef.current?.focus(), 150);
   }, [isOpen]);
 
+  const saveFileToLibrary = async (fileId: string) => {
+    const file = fileStore.current.get(fileId);
+    if (!file) return false;
+    try {
+      const { ingestFile, listDocuments } = await import('@/lib/libraryIndex');
+      // The same file saved twice stays one document.
+      const already = (await listDocuments()).some((d) => d.filename === file.name && d.size === file.size);
+      if (!already) await ingestFile(file, { universityId: selectedUniversity?.id ?? null });
+      setMessages((prev) => prev.map((m) => (m.files?.some((f) => f.id === fileId) ? { ...m, files: m.files.map((f) => (f.id === fileId ? { ...f, saved: true } : f)) } : m)));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const pickFiles = (list: FileList | null) => {
+    setAttachError(null);
+    const picked = Array.from(list ?? []);
+    const big = picked.find((f) => f.size > MAX_FILE_MB * 1024 * 1024);
+    if (big) setAttachError(copy.tooBig(big.name));
+    setAttachments((prev) => [...prev, ...picked.filter((f) => f.size <= MAX_FILE_MB * 1024 * 1024)].slice(0, 3));
+  };
+
   const send = async (text?: string) => {
-    const question = (text ?? input).trim();
+    const files = attachments;
+    const question = (text ?? input).trim() || (files.length ? copy.summarise : '');
     if (!question || busy) return;
     setInput('');
+    setAttachments([]);
+    setAttachError(null);
     if (inputRef.current) inputRef.current.style.height = 'auto';
     const history = messages
       .filter((m) => !m.streaming && m.content)
       .map((m) => ({ role: m.role, content: m.content }));
+    const fileMeta = files.map((f) => {
+      const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      fileStore.current.set(id, f);
+      return { id, name: f.name, size: f.size };
+    });
     setMessages((prev) => [
       ...prev,
-      { role: 'user', content: question },
+      { role: 'user', content: question, files: fileMeta.length ? fileMeta : undefined },
       { role: 'assistant', content: '', streaming: true },
     ]);
     setBusy(true);
+    const finish = (content: string, source: AskIrisSource, intent: string) => {
+      setMessages((prev) => {
+        const next = [...prev];
+        next[next.length - 1] = { role: 'assistant', content, source };
+        return next;
+      });
+      setBusy(false);
+      void import('@/lib/cloud').then(({ logOttoConversation }) =>
+        logOttoConversation({ question, reply: content, provider: 'otto-files', intent, language, institution: selectedUniversity?.name })
+      );
+    };
+
+    // Attached files: save them to the Data Library when asked, otherwise read them.
+    let fileBlock = '';
+    const fileTexts: { name: string; text: string }[] = [];
+    if (fileMeta.length) {
+      if (SAVE_ASK.test(question)) {
+        let saved = 0;
+        for (const f of fileMeta) if (await saveFileToLibrary(f.id)) saved++;
+        finish(saved ? copy.savedReply(saved) : copy.unreadable(fileMeta.map((f) => f.name).join(', ')), 'engine', 'files:save');
+        return;
+      }
+      const { extractText } = await import('@/lib/libraryIndex');
+      const problems: string[] = [];
+      for (const f of files) {
+        try {
+          fileTexts.push({ name: f.name, text: (await extractText(f)).trim() });
+        } catch {
+          problems.push(f.name);
+        }
+      }
+      if (!fileTexts.some((f) => f.text)) {
+        finish(copy.unreadable(fileMeta.map((f) => f.name).join(', ')), 'engine', 'files:unreadable');
+        return;
+      }
+      const share = Math.floor(MAX_FILE_TEXT / fileTexts.length);
+      fileBlock = fileTexts
+        .map((f) => `[Attached file: ${f.name}]\n${f.text.slice(0, share)}${f.text.length > share ? '\n[…file continues]' : ''}`)
+        .join('\n\n');
+      if (problems.length) fileBlock += `\n\n[Could not read: ${problems.join(', ')}]`;
+    }
 
     // Requests to draft or record something get a card to confirm, not an AI answer.
     const actions = await import('@/lib/ottoActions');
-    const kind = actions.detectAction(question);
-    const email = actions.wantsEmail(question);
+    const kind = fileBlock ? null : actions.detectAction(question);
+    const email = !fileBlock && actions.wantsEmail(question);
     if (!kind && email) {
       const content = actions.emailNote(language);
       setMessages((prev) => {
@@ -204,7 +314,7 @@ export function AskAI() {
 
     const result = await askIris(
       {
-        message: question,
+        message: fileBlock ? `${question}\n\nThe user attached these files. Answer from them.\n\n${fileBlock}` : question,
         university_id: selectedUniversity?.id,
         university_name: selectedUniversity?.name,
         language,
@@ -219,6 +329,10 @@ export function AskAI() {
         })
     );
 
+    // Offline, the built-in brain cannot read documents: give a quick look instead.
+    if (fileBlock && !['claude', 'cloud', 'device'].includes(result.source)) {
+      result.response = [copy.offlineLook, ...fileTexts.filter((f) => f.text).map((f) => quickLook(f.name, f.text, language === 'tr'))].join('\n');
+    }
     setMessages((prev) => {
       const next = [...prev];
       next[next.length - 1] = {
@@ -353,10 +467,28 @@ export function AskAI() {
                 {messages.map((m, i) => {
                   if (m.role === 'user') {
                     return (
-                      <div key={i} className="flex justify-end">
+                      <div key={i} className="flex flex-col items-end gap-1">
                         <div className="btn-liquid max-w-[85%] whitespace-pre-wrap rounded-[20px] rounded-br-md px-4 py-2.5 text-sm text-primary-foreground">
                           {m.content}
                         </div>
+                        {m.files?.map((f) => (
+                          <div key={f.id} className="glass-pill flex max-w-[85%] items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px]">
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-primary" />
+                            <span className="truncate">{f.name}</span>
+                            {f.saved ? (
+                              <Link to="/library" className="flex shrink-0 items-center gap-0.5 text-emerald-700">
+                                <Check className="h-3 w-3" />
+                                {copy.savedFile}
+                              </Link>
+                            ) : (
+                              fileStore.current.has(f.id) && (
+                                <button type="button" onClick={() => void saveFileToLibrary(f.id)} className="shrink-0 font-medium text-primary">
+                                  {copy.saveFile}
+                                </button>
+                              )
+                            )}
+                          </div>
+                        ))}
                       </div>
                     );
                   }
@@ -417,7 +549,32 @@ export function AskAI() {
           {/* Composer */}
           <div className="p-3">
             {messages.length > 0 && <DeviceModelCard language={language} compact />}
-            <div className="glass-pill flex items-end gap-2 rounded-[24px] p-1.5 pl-4">
+            {(attachments.length > 0 || attachError) && (
+              <div className="mb-1.5 flex flex-wrap gap-1.5 px-1">
+                {attachments.map((f, k) => (
+                  <span key={`${f.name}-${k}`} className="glass-pill flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px]">
+                    <FileText className="h-3.5 w-3.5 text-primary" />
+                    <span className="max-w-[180px] truncate">{f.name}</span>
+                    <button type="button" aria-label="Remove" onClick={() => setAttachments((prev) => prev.filter((_, j) => j !== k))} className="text-muted-foreground hover:text-foreground">
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+                {attachError && <span className="text-[11.5px] text-destructive">{attachError}</span>}
+              </div>
+            )}
+            <div className="glass-pill flex items-end gap-2 rounded-[24px] p-1.5 pl-2">
+              <input ref={fileInputRef} type="file" multiple accept={ATTACH_ACCEPT} className="hidden" onChange={(e) => { pickFiles(e.target.files); e.target.value = ''; }} />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={busy || attachments.length >= 3}
+                aria-label={copy.attach}
+                title={copy.attach}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:text-foreground disabled:opacity-40"
+              >
+                <Paperclip className="h-[18px] w-[18px]" />
+              </button>
               <textarea
                 ref={inputRef}
                 rows={1}
@@ -439,7 +596,7 @@ export function AskAI() {
               <button
                 type="button"
                 onClick={() => send()}
-                disabled={busy || !input.trim()}
+                disabled={busy || (!input.trim() && attachments.length === 0)}
                 aria-label="Send"
                 className="btn-liquid flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-primary-foreground transition disabled:opacity-40"
               >
