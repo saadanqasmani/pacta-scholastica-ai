@@ -18,6 +18,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { PartnerRequest, PartnerProject, PartnerMessage, University, PartnerROI } from '@/types/database';
 import { useToast } from '@/hooks/use-toast';
 import { MOUGeneratorDialog } from '@/components/partners/MOUGeneratorDialog';
+import { MeetingRadar } from '@/components/partners/MeetingRadar';
+import { PageHero, HeroStat, StatTile, MiniDonut, NetworkMap } from '@/components/visual';
 
 interface PartnerWithData {
   university: University;
@@ -76,18 +78,18 @@ export default function PartnershipManagement() {
       const { data: mousData } = await supabase.from('mous').select('*').or(`initiator_university_id.eq.${selectedUniversity.id},partner_university_id.eq.${selectedUniversity.id}`);
 
       const partnerIds = new Set<string>();
-      (projectsData || []).forEach((p: any) => partnerIds.add(p.partner_university_id));
-      (roiData || []).forEach((r: any) => partnerIds.add(r.partner_university_id));
-      (mousData || []).forEach((m: any) => { if (m.initiator_university_id === selectedUniversity.id) partnerIds.add(m.partner_university_id); else partnerIds.add(m.initiator_university_id); });
+      (projectsData || []).forEach((p) => partnerIds.add(p.partner_university_id));
+      (roiData || []).forEach((r) => partnerIds.add(r.partner_university_id));
+      (mousData || []).forEach((m) => { if (m.initiator_university_id === selectedUniversity.id) partnerIds.add(m.partner_university_id); else partnerIds.add(m.initiator_university_id); });
 
       const partnersWithData: PartnerWithData[] = [];
       partnerIds.forEach(partnerId => {
         const uni = universities.find(u => u.id === partnerId);
         if (uni) {
-          const partnerProjects = (projectsData || []).filter((p: any) => p.partner_university_id === partnerId) as PartnerProject[];
-          const partnerRoi = (roiData || []).filter((r: any) => r.partner_university_id === partnerId) as PartnerROI[];
-          const partnerMessages = (messagesData || []).filter((m: any) => m.from_university_id === partnerId || m.to_university_id === partnerId) as PartnerMessage[];
-          const mou = (mousData || []).find((m: any) => (m.initiator_university_id === selectedUniversity.id && m.partner_university_id === partnerId) || (m.partner_university_id === selectedUniversity.id && m.initiator_university_id === partnerId));
+          const partnerProjects = (projectsData || []).filter((p) => p.partner_university_id === partnerId) as PartnerProject[];
+          const partnerRoi = (roiData || []).filter((r) => r.partner_university_id === partnerId) as PartnerROI[];
+          const partnerMessages = (messagesData || []).filter((m) => m.from_university_id === partnerId || m.to_university_id === partnerId) as PartnerMessage[];
+          const mou = (mousData || []).find((m) => (m.initiator_university_id === selectedUniversity.id && m.partner_university_id === partnerId) || (m.partner_university_id === selectedUniversity.id && m.initiator_university_id === partnerId));
           partnersWithData.push({ university: uni, projects: partnerProjects, roi: partnerRoi, messages: partnerMessages, mou_status: mou?.status });
         }
       });
@@ -159,29 +161,50 @@ export default function PartnershipManagement() {
   if (isLoading) return <div className="flex h-64 items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
 
   const unreadMessages = allMessages.filter(m => m.to_university_id === selectedUniversity?.id && !m.is_read).length;
+  const activeProjects = allProjects.filter(p => p.status === 'active').length;
+  const STAGES = [['planning', 'Planning', 'sky'], ['active', 'Active', 'emerald'], ['paused', 'Paused', 'amber'], ['completed', 'Completed', 'violet'], ['cancelled', 'Cancelled', 'slate']] as const;
+  const projectSlices = STAGES.map(([k, label, tone]) => ({ label, tone, value: allProjects.filter(p => p.status === k).length })).filter(d => d.value > 0);
+  const partnerPoints = partners.map(p => ({ id: p.university.id, name: p.university.name, country: p.university.country, weight: 1 + p.projects.length }));
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="space-y-2"><h1 className="text-3xl font-semibold tracking-tight">{t('partnerships.title')}</h1><p className="text-muted-foreground">{t('partnerships.subtitle')}</p></div>
-      <div className="grid gap-4 md:grid-cols-4">
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10"><Handshake className="h-5 w-5 text-primary" /></div><div><p className="text-sm text-muted-foreground">{t('partnerships.activePartners')}</p><p className="text-2xl font-bold">{partners.length}</p></div></div></CardContent></Card>
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-500/10"><FolderKanban className="h-5 w-5 text-blue-600" /></div><div><p className="text-sm text-muted-foreground">{t('partnerships.activeProjects')}</p><p className="text-2xl font-bold">{allProjects.filter(p => p.status === 'active').length}</p></div></div></CardContent></Card>
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-500/10"><Inbox className="h-5 w-5 text-amber-600" /></div><div><p className="text-sm text-muted-foreground">{t('partnerships.pendingRequests')}</p><p className="text-2xl font-bold">{requests.length}</p></div></div></CardContent></Card>
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-500/10"><Mail className="h-5 w-5 text-purple-600" /></div><div><p className="text-sm text-muted-foreground">{t('partnerships.unreadMessages')}</p><p className="text-2xl font-bold">{unreadMessages}</p></div></div></CardContent></Card>
+      <PageHero icon={Handshake} title={t('partnerships.title')} subtitle="Projects, requests and messages with your partners." tone="blue">
+        <HeroStat icon={Handshake} value={partners.length} label="partners" tone="blue" />
+        <HeroStat icon={FolderKanban} value={allProjects.length} label="projects" tone="emerald" />
+      </PageHero>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:gap-4 xl:grid-cols-4">
+        <StatTile icon={Handshake} label={t('partnerships.activePartners')} value={partners.length} tone="blue" hint="with a signed MOU" />
+        <StatTile icon={FolderKanban} label={t('partnerships.activeProjects')} value={activeProjects} tone="emerald"
+          ring={{ value: activeProjects, max: allProjects.length || 1, title: 'Share of all projects' }} hint={`of ${allProjects.length} projects`} />
+        <StatTile icon={Inbox} label={t('partnerships.pendingRequests')} value={requests.length} tone="amber" hint={requests.length ? 'waiting for you' : 'all clear'} />
+        <StatTile icon={Mail} label={t('partnerships.unreadMessages')} value={unreadMessages} tone="violet" hint={unreadMessages ? 'to read' : 'inbox clear'} />
       </div>
+      {(partners.length > 0 || allProjects.length > 0) && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <Card className="min-w-0 lg:col-span-2"><CardContent className="p-4">
+            <p className="mb-2 text-sm font-semibold">Active partners</p>
+            <NetworkMap points={partnerPoints} homeCountry={selectedUniversity?.country} homeLabel={selectedUniversity?.name ?? 'Home'} height={260} />
+          </CardContent></Card>
+          <Card className="min-w-0"><CardContent className="p-4">
+            <p className="mb-3 text-sm font-semibold">Projects by stage</p>
+            {allProjects.length ? <MiniDonut data={projectSlices} center={allProjects.length} centerLabel="projects" /> : <p className="text-sm text-muted-foreground">No projects yet.</p>}
+          </CardContent></Card>
+        </div>
+      )}
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid w-full grid-cols-4">
+        <TabsList className="h-auto max-w-full flex-wrap justify-start">
           <TabsTrigger value="overview">{t('partnerships.aiAdvisor')}</TabsTrigger>
           <TabsTrigger value="projects">{t('partnerships.projects')}</TabsTrigger>
           <TabsTrigger value="requests">{t('partnerships.requests')}{requests.length > 0 && <Badge variant="destructive" className="ml-2 h-5 w-5 rounded-full p-0 text-xs">{requests.length}</Badge>}</TabsTrigger>
           <TabsTrigger value="messages">{t('partnerships.messagesTab')}</TabsTrigger>
+          <TabsTrigger value="meeting-radar">Meeting Radar<Badge variant="outline" className="ml-2 text-[10px] px-1.5 py-0">Beta</Badge></TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview" className="space-y-4">
           <Card>
             <CardHeader>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <CardTitle className="flex items-center gap-2"><Sparkles className="h-5 w-5 text-primary" />{t('partnerships.aiPartnershipAdvisor')}</CardTitle>
                 <Button onClick={generateAIRecommendations} disabled={isGeneratingAI || partners.length === 0}>
                   {isGeneratingAI ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <RefreshCw className="h-4 w-4 mr-2" />}{t('partnerships.generateRecommendations')}
@@ -211,7 +234,7 @@ export default function PartnershipManagement() {
                 {partners.map((partner) => {
                   const avgSatisfaction = partner.roi.length > 0 ? partner.roi.reduce((sum, r) => sum + Number(r.satisfaction_score), 0) / partner.roi.length : 0;
                   return (
-                    <div key={partner.university.id} className="flex items-center justify-between rounded-lg border p-4">
+                    <div key={partner.university.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4">
                       <div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-secondary"><Building2 className="h-5 w-5 text-muted-foreground" /></div><div><p className="font-medium">{partner.university.name}</p><p className="text-sm text-muted-foreground">{partner.university.country}</p></div></div>
                       <div className="flex items-center gap-4"><div className="text-right"><p className="text-sm font-medium">{partner.projects.length} {t('partnerships.projects')}</p><p className="text-xs text-muted-foreground">{avgSatisfaction > 0 ? `${avgSatisfaction.toFixed(1)}/5` : t('common.noData')}</p></div>{partner.mou_status && <Badge variant="outline" className="capitalize">{partner.mou_status}</Badge>}<Button variant="ghost" size="icon" onClick={() => setMessageDialog({ open: true, partnerId: partner.university.id, partnerName: partner.university.name })}><MessageSquare className="h-4 w-4" /></Button></div>
                     </div>
@@ -286,6 +309,10 @@ export default function PartnershipManagement() {
               </Card>
             );
           }) : <p className="text-center text-muted-foreground py-8">{t('partnerships.noMessages')}</p>}
+        </TabsContent>
+
+        <TabsContent value="meeting-radar" className="space-y-4">
+          <MeetingRadar />
         </TabsContent>
       </Tabs>
 

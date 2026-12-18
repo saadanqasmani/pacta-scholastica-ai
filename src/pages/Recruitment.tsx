@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { years, normalizeToTotal, generateCountryDataForYear } from '@/data/recruitmentSample';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -43,12 +44,9 @@ import { StudentPlacementTab } from '@/components/recruitment/StudentPlacementTa
 import { NationalityDistributionTab } from '@/components/recruitment/NationalityDistributionTab';
 import { FairsTab } from '@/components/recruitment/FairsTab';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { PageHero, HeroStat, StatTile, MiniDonut, BarList, NetworkMap } from '@/components/visual';
 
-// Years available
-const years = ['2024-2025', '2023-2024', '2022-2023', '2021-2022', '2020-2021'];
-
-// Helpers
-
+// Sample data (shared with the recruitment forecast)
 type Totals = {
   acceptanceLetters: number;
   registered: number;
@@ -58,30 +56,6 @@ type Totals = {
   graduated: number;
 };
 
-const normalizeToTotal = (values: number[], targetTotal: number) => {
-  const safeTarget = Math.max(0, Math.floor(targetTotal));
-  const safeValues = values.map((v) => Math.max(0, Number.isFinite(v) ? v : 0));
-  const sum = safeValues.reduce((a, b) => a + b, 0);
-
-  if (sum === 0) return safeValues.map(() => 0);
-  if (safeTarget === sum) return safeValues;
-
-  const scaled = safeValues.map((v) => (v / sum) * safeTarget);
-  const floors = scaled.map((v) => Math.floor(v));
-  let remainder = safeTarget - floors.reduce((a, b) => a + b, 0);
-
-  const order = scaled
-    .map((v, idx) => ({ idx, frac: v - Math.floor(v) }))
-    .sort((a, b) => b.frac - a.frac);
-
-  const result = [...floors];
-  for (let i = 0; i < order.length && remainder > 0; i += 1) {
-    result[order[i].idx] += 1;
-    remainder -= 1;
-  }
-  return result;
-};
-
 const isKocUniversityName = (name?: string | null) => {
   if (!name) return false;
   const normalized = name
@@ -89,136 +63,6 @@ const isKocUniversityName = (name?: string | null) => {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
   return normalized.includes('koc');
-};
-
-// Generate country data with year-specific variations
-const generateCountryDataForYear = (
-  year: string,
-  opts?: { targetRegisteredTotal?: number; maxCountries?: number }
-) => {
-  const baseCountries = [
-    { name: 'Turkmenistan', base: 3000 },
-    { name: 'Syria', base: 520 },
-    { name: 'Yemen', base: 340 },
-    { name: 'Iraq', base: 310 },
-    { name: 'Iran', base: 245 },
-    { name: 'Afghanistan', base: 210 },
-    { name: 'Azerbaijan', base: 195 },
-    { name: 'Palestine', base: 175 },
-    { name: 'Somalia', base: 155 },
-    { name: 'Libya', base: 140 },
-    { name: 'Egypt', base: 125 },
-    { name: 'Jordan', base: 110 },
-    { name: 'Pakistan', base: 105 },
-    { name: 'Kazakhstan', base: 95 },
-    { name: 'Sudan', base: 85 },
-    { name: 'Indonesia', base: 72 },
-    { name: 'Uzbekistan', base: 68 },
-    { name: 'Nigeria', base: 62 },
-    { name: 'Morocco', base: 55 },
-    { name: 'Bangladesh', base: 48 },
-    { name: 'Chad', base: 42 },
-    { name: 'Kyrgyzstan', base: 38 },
-    { name: 'Tajikistan', base: 35 },
-    { name: 'Ghana', base: 45 },
-    { name: 'Cameroon', base: 42 },
-    { name: 'Senegal', base: 38 },
-    { name: "Côte d'Ivoire", base: 35 },
-    { name: 'Mali', base: 32 },
-    { name: 'Burkina Faso', base: 28 },
-    { name: 'Niger', base: 25 },
-    { name: 'Chad', base: 22 },
-    { name: 'Mauritania', base: 18 },
-    { name: 'Djibouti', base: 15 },
-    { name: 'Comoros', base: 12 },
-    { name: 'Indonesia', base: 89 },
-    { name: 'Malaysia', base: 76 },
-    { name: 'Bangladesh', base: 65 },
-    { name: 'India', base: 58 },
-    { name: 'Philippines', base: 45 },
-    { name: 'Vietnam', base: 42 },
-    { name: 'Thailand', base: 38 },
-    { name: 'Nepal', base: 34 },
-    { name: 'Sri Lanka', base: 28 },
-    { name: 'Myanmar', base: 24 },
-    { name: 'Cambodia', base: 18 },
-    { name: 'Laos', base: 14 },
-    { name: 'Mongolia', base: 32 },
-    { name: 'Uzbekistan', base: 78 },
-    { name: 'Kyrgyzstan', base: 65 },
-    { name: 'Tajikistan', base: 54 },
-    { name: 'Georgia', base: 48 },
-    { name: 'Armenia', base: 42 },
-    { name: 'Russia', base: 56 },
-    { name: 'Ukraine', base: 45 },
-    { name: 'Belarus', base: 32 },
-    { name: 'Moldova', base: 24 },
-    { name: 'Kosovo', base: 28 },
-    { name: 'Albania', base: 35 },
-    { name: 'North Macedonia', base: 22 },
-    { name: 'Bosnia', base: 18 },
-    { name: 'Serbia', base: 15 },
-    { name: 'Montenegro', base: 12 },
-    { name: 'Bulgaria', base: 25 },
-    { name: 'Romania', base: 28 },
-    { name: 'Greece', base: 22 },
-    { name: 'Cyprus', base: 18 },
-    { name: 'Germany', base: 45 },
-    { name: 'France', base: 38 },
-    { name: 'UK', base: 32 },
-    { name: 'Netherlands', base: 28 },
-    { name: 'Belgium', base: 22 },
-    { name: 'Austria', base: 18 },
-    { name: 'Switzerland', base: 15 },
-    { name: 'Italy', base: 25 },
-    { name: 'Spain', base: 22 },
-    { name: 'Portugal', base: 15 },
-    { name: 'Poland', base: 28 },
-    { name: 'Czech Republic', base: 22 },
-    { name: 'Hungary', base: 18 },
-    { name: 'Slovakia', base: 12 },
-    { name: 'Slovenia', base: 10 },
-    { name: 'Croatia', base: 14 },
-    { name: 'Sweden', base: 18 },
-    { name: 'Norway', base: 14 },
-    { name: 'Denmark', base: 12 },
-    { name: 'Finland', base: 10 },
-    { name: 'USA', base: 42 },
-    { name: 'Canada', base: 28 },
-    { name: 'Mexico', base: 18 },
-    { name: 'Brazil', base: 22 },
-    { name: 'Argentina', base: 15 },
-    { name: 'Colombia', base: 12 },
-    { name: 'Chile', base: 10 },
-    { name: 'Peru', base: 8 },
-    { name: 'Australia', base: 18 },
-    { name: 'New Zealand', base: 10 },
-  ];
-
-  // Year multiplier for variation
-  const yearIndex = Math.max(0, years.indexOf(year));
-  const multiplier = 1 - yearIndex * 0.08; // Older years have fewer students
-
-  const countries = typeof opts?.maxCountries === 'number' ? baseCountries.slice(0, opts.maxCountries) : baseCountries;
-
-  const rawRegistered = countries.map((c) => Math.max(0, Math.floor(c.base * multiplier)));
-  const registeredValues =
-    typeof opts?.targetRegisteredTotal === 'number'
-      ? normalizeToTotal(rawRegistered, opts.targetRegisteredTotal)
-      : rawRegistered;
-
-  return countries.map((c, idx) => {
-    const registered = registeredValues[idx];
-    return {
-      name: c.name,
-      acceptanceLetters: Math.round(registered * 1.35),
-      registered,
-      frozen: Math.round(registered * 0.04),
-      transfer: Math.round(registered * 0.07),
-      deleted: Math.round(registered * 0.035),
-      graduated: Math.round(registered * 0.18),
-    };
-  });
 };
 
 // 20 recruitment agencies with year variations
@@ -582,6 +426,15 @@ export default function Recruitment() {
   }), { acceptanceLetters: 0, registered: 0, frozen: 0, transfer: 0, deleted: 0, graduated: 0 });
 
   const agencyTotals = agencyStats.reduce((acc, a) => acc + a.students, 0);
+  const sourcePoints = countryStats.filter(c => c.registered > 0).map(c => ({ id: c.name, name: c.name, country: c.name, weight: c.registered, detail: `${c.registered} registered` }));
+  const topCountries = [...countryStats].sort((a, b) => b.registered - a.registered).map(c => ({ label: c.name, value: c.registered }));
+  const statusSlices = [
+    { label: t('recruitment.registered'), value: totals.registered, tone: 'amber' as const },
+    { label: t('recruitment.graduated'), value: totals.graduated, tone: 'emerald' as const },
+    { label: t('recruitment.frozen'), value: totals.frozen, tone: 'sky' as const },
+    { label: t('recruitment.transfer'), value: totals.transfer, tone: 'violet' as const },
+    { label: t('recruitment.deleted'), value: totals.deleted, tone: 'rose' as const },
+  ].filter(d => d.value > 0);
 
   // Data Consistency Check
   const hasInconsistency = agencyTotals !== totals.registered;
@@ -640,14 +493,13 @@ export default function Recruitment() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">{t('recruitment.title')}</h1>
-          <p className="text-muted-foreground">
-            {t('recruitment.subtitle')} - {selectedUniversity.name}
-          </p>
-        </div>
-        <div className="flex gap-2 items-center">
+      <PageHero
+        icon={Users}
+        title={t('recruitment.title')}
+        subtitle={<>International students at <b className="text-foreground">{selectedUniversity.name}</b></>}
+        tone="amber"
+        actions={
+        <div className="flex flex-wrap gap-2 items-center">
           <div className="flex items-center gap-2">
             <Calendar className="h-4 w-4 text-muted-foreground" />
             <Select value={selectedYear} onValueChange={setSelectedYear}>
@@ -673,73 +525,37 @@ export default function Recruitment() {
             </Button>
           )}
         </div>
+        }
+      >
+        <HeroStat icon={Users} value={totals.registered.toLocaleString()} label="registered" tone="amber" />
+        <HeroStat icon={Globe} value={countryStats.length} label="countries" tone="blue" />
+        <HeroStat icon={Building2} value={agencyStats.length} label="agencies" tone="violet" />
+      </PageHero>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:gap-4 xl:grid-cols-4">
+        <StatTile icon={FileCheck} label={t('recruitment.acceptanceLetters')} value={totals.acceptanceLetters.toLocaleString()} tone="blue" hint="offers sent" />
+        <StatTile icon={Users} label={t('recruitment.registered')} value={totals.registered.toLocaleString()} tone="amber"
+          ring={{ value: totals.registered, max: totals.acceptanceLetters || 1, title: 'Registered per acceptance letter' }} hint="of offers enrolled" />
+        <StatTile icon={GraduationCap} label={t('recruitment.graduated')} value={totals.graduated.toLocaleString()} tone="emerald" hint="completed" />
+        <StatTile icon={Trash2} label="Lost" value={(totals.frozen + totals.transfer + totals.deleted).toLocaleString()} tone="rose"
+          hint={`${totals.frozen} ${t('recruitment.frozen').toLowerCase()} · ${totals.transfer} ${t('recruitment.transfer').toLowerCase()} · ${totals.deleted} ${t('recruitment.deleted').toLowerCase()}`} />
       </div>
 
-      {/* Summary Cards */}
-      <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-7">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1">
-              <Users className="h-3 w-3" />
-              {t('recruitment.registered')}
-            </CardDescription>
-            <CardTitle className="text-2xl">{totals.registered.toLocaleString()}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1">
-              <Globe className="h-3 w-3" />
-              {t('recruitment.countries')}
-            </CardDescription>
-            <CardTitle className="text-2xl">{countryStats.length}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card className="border-blue-500/20">
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1">
-              <FileCheck className="h-3 w-3 text-blue-600" />
-              {t('recruitment.acceptanceLetters')}
-            </CardDescription>
-            <CardTitle className="text-2xl text-blue-600">{totals.acceptanceLetters.toLocaleString()}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card className="border-yellow-500/20">
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1">
-              <Pause className="h-3 w-3 text-yellow-600" />
-              {t('recruitment.frozen')}
-            </CardDescription>
-            <CardTitle className="text-2xl text-yellow-600">{totals.frozen.toLocaleString()}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card className="border-purple-500/20">
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1">
-              <ArrowRightLeft className="h-3 w-3 text-purple-600" />
-              {t('recruitment.transfer')}
-            </CardDescription>
-            <CardTitle className="text-2xl text-purple-600">{totals.transfer.toLocaleString()}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card className="border-red-500/20">
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1">
-              <Trash2 className="h-3 w-3 text-red-600" />
-              {t('recruitment.deleted')}
-            </CardDescription>
-            <CardTitle className="text-2xl text-red-600">{totals.deleted.toLocaleString()}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card className="border-emerald-500/20">
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1">
-              <GraduationCap className="h-3 w-3 text-emerald-600" />
-              {t('recruitment.graduated')}
-            </CardDescription>
-            <CardTitle className="text-2xl text-emerald-600">{totals.graduated.toLocaleString()}</CardTitle>
-          </CardHeader>
-        </Card>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Card className="min-w-0 lg:col-span-2"><CardContent className="p-4">
+          <p className="mb-2 flex items-center gap-2 text-sm font-semibold"><Globe className="h-4 w-4 text-amber-600" />Where students come from</p>
+          <NetworkMap points={sourcePoints} homeCountry={selectedUniversity.country} homeLabel={selectedUniversity.name} height={380} tone="amber" emptyText="No source countries yet." />
+        </CardContent></Card>
+        <Card className="min-w-0"><CardContent className="space-y-5 p-4">
+          <div>
+            <p className="mb-3 text-sm font-semibold">Student status</p>
+            <MiniDonut data={statusSlices} center={statusSlices.reduce((n, d) => n + d.value, 0).toLocaleString()} centerLabel="records" />
+          </div>
+          <div>
+            <p className="mb-2 text-sm font-semibold">Top source countries</p>
+            <BarList data={topCountries} tone="amber" limit={5} format={(v) => v.toLocaleString()} />
+          </div>
+        </CardContent></Card>
       </div>
 
       {/* Data Consistency Banner */}

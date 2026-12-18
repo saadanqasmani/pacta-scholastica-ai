@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -8,7 +8,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { 
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
-import { Loader2, RefreshCw, Sparkles, Search, Filter, Building2, Handshake } from 'lucide-react';
+import { Loader2, RefreshCw, Sparkles, Search, Filter, Building2, Handshake, Globe2, MapPin } from 'lucide-react';
+import { PageHero, HeroStat, NetworkMap, BarList, MoreDetails } from '@/components/visual';
 import { useUniversity } from '@/contexts/UniversityContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAIEvaluation } from '@/hooks/useAIEvaluation';
@@ -36,6 +37,14 @@ export default function Partners() {
   const { toast } = useToast();
 
   const regions = [...new Set(universities.map(u => u.region))].sort();
+  const others = useMemo(() => universities.filter(u => u.id !== selectedUniversity?.id), [universities, selectedUniversity?.id]);
+  const countryCount = useMemo(() => new Set(others.map(u => u.country)).size, [others]);
+  const mapPoints = useMemo(() => others.map(u => ({ id: u.id, name: u.name, country: u.country, weight: 1 })), [others]);
+  const regionBars = useMemo(() => {
+    const m = new Map<string, number>();
+    others.forEach(u => m.set(u.region, (m.get(u.region) ?? 0) + 1));
+    return [...m.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+  }, [others]);
 
   useEffect(() => {
     if (selectedUniversity?.id && !data && !isLoading && viewMode === 'recommended') {
@@ -91,24 +100,40 @@ export default function Partners() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="space-y-2">
-        <h1 className="text-3xl font-semibold tracking-tight">{t('partners.title')}</h1>
-        <p className="text-muted-foreground">{t('partners.subtitle')}</p>
-      </div>
+      <PageHero
+        icon={Handshake}
+        title={t('partners.title')}
+        subtitle={selectedUniversity ? <>Partners for <b className="text-foreground">{selectedUniversity.name}</b></> : t('partners.subtitle')}
+        tone="emerald"
+        actions={
+          <Button onClick={() => navigate('/add-university')}>
+            <Building2 className="h-4 w-4 mr-2" />
+            Add University
+          </Button>
+        }
+      >
+        <HeroStat icon={Building2} value={others.length} label="universities" tone="emerald" />
+        <HeroStat icon={MapPin} value={countryCount} label="countries" tone="blue" />
+        <HeroStat icon={Globe2} value={regionBars.length} label="regions" tone="violet" />
+      </PageHero>
 
-      {selectedUniversity && (
-        <Card className="border-l-4 border-l-primary">
-          <CardContent className="py-4">
-            <div className="flex items-center gap-3">
-              <Building2 className="h-5 w-5 text-primary" />
-              <div>
-                <p className="text-sm text-muted-foreground">{t('partners.findingPartnersFor')}</p>
-                <p className="font-semibold">{selectedUniversity.name}</p>
-              </div>
-            </div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Card className="min-w-0 lg:col-span-2">
+          <CardContent className="p-4">
+            <p className="mb-2 flex items-center gap-2 text-sm font-semibold"><Globe2 className="h-4 w-4 text-emerald-600" />Where the network is</p>
+            <NetworkMap points={mapPoints} homeCountry={selectedUniversity?.country} homeLabel={selectedUniversity?.name ?? 'Home'} height={300} tone="emerald" />
           </CardContent>
         </Card>
-      )}
+        <Card className="min-w-0">
+          <CardContent className="p-4">
+            <p className="mb-3 flex items-center gap-2 text-sm font-semibold"><MapPin className="h-4 w-4 text-blue-600" />By region</p>
+            <BarList data={regionBars} tone="blue" limit={7} />
+            <MoreDetails className="mt-3">
+              The map and bars count every university in your IRIS network. Open a card below to see its profile or start an MOU.
+            </MoreDetails>
+          </CardContent>
+        </Card>
+      </div>
 
       <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as 'active' | 'recommended' | 'all')}>
         <TabsList>
@@ -154,7 +179,7 @@ export default function Partners() {
                   <Sparkles className="h-4 w-4 text-primary" />
                   <span className="text-sm font-medium">{filteredRecommendations.length} {t('partners.aiRecommendedPartners')}</span>
                 </div>
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                   {filteredRecommendations.map((rec, index) => (
                     <PartnerCard key={index} recommendation={rec} onInitiateMOU={handleInitiateMOU} onViewProfile={handleViewProfile} />
                   ))}
@@ -196,7 +221,7 @@ export default function Partners() {
               <Building2 className="h-4 w-4 text-muted-foreground" />
               <span className="text-sm font-medium">{filteredUniversities.length} {t('partners.universitiesAvailable')}</span>
             </div>
-            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
               {filteredUniversities.map((university) => (
                 <Card key={university.id} className="transition-all hover:shadow-md cursor-pointer hover:border-primary/50" onClick={() => handleCardClick(university)}>
                   <CardContent className="p-4">

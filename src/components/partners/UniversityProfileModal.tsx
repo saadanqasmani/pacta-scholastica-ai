@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Progress } from '@/components/ui/progress';
+import { UniversityFactsCard } from '@/components/universities/UniversityFactsCard';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   Building2,
@@ -197,6 +198,8 @@ export function UniversityProfileModal({
                       </div>
                     </CardContent>
                   </Card>
+
+                  <UniversityFactsCard universityId={university.id} />
 
                   {/* Accreditations */}
                   {university.accreditations && university.accreditations.length > 0 && (

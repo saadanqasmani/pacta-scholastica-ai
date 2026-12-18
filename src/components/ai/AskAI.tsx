@@ -1,187 +1,452 @@
-import { useState, useRef, useEffect } from 'react';
-import { MessageSquare, Send, X, Loader2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUp, X, RotateCcw, Building2, WifiOff, Cloud } from 'lucide-react';
 import { useUniversity } from '@/contexts/UniversityContext';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/contexts/AuthContext';
+import { askIris, type AskIrisSource } from '@/lib/aiService';
+import { cn } from '@/lib/utils';
+import { OTTO, ottoStyle } from '@/lib/otto';
+import { DeviceModelCard } from '@/components/ai/DeviceModelCard';
+import { ActionCard } from '@/components/ai/ActionCard';
+import type { OttoProposal, SaveResult } from '@/lib/ottoActions';
 
 interface Message {
   role: 'user' | 'assistant';
   content: string;
+  source?: AskIrisSource;
+  notice?: string;
+  streaming?: boolean;
+  /** A change Otto proposes, shown as a card to confirm. */
+  proposal?: OttoProposal;
+  done?: SaveResult | 'discarded';
+}
+
+const COPY = {
+  en: {
+    title: 'Ask Otto',
+    tag: "AI assistant in Dr. Osman Gültekin's style. Not Osman himself.",
+    trainNote: 'Your conversations with Otto are saved and used to train and improve Otto.',
+    hello: 'oof ya, hey. what are we fixing today?',
+    sub: 'Ask me anything: partnerships, students, your IMG/IPI, or international education in general.',
+    placeholder: 'Message Otto…',
+    thinking: 'Thinking',
+    suggestions: [
+      'How does Harvard compare with Koç?',
+      'Which partnerships are about to slip, and why?',
+      'Who should we partner with next?',
+      'Explain our IMG and IPI in plain words.',
+    ],
+    clear: 'New conversation',
+  },
+  tr: {
+    title: "Otto'ya Sor",
+    tag: "Dr. Osman Gültekin'in üslubunda bir yapay zekâ asistanı. Osman'ın kendisi değil.",
+    trainNote: "Otto ile konuşmalarınız kaydedilir ve Otto'yu eğitmek ve geliştirmek için kullanılır.",
+    hello: 'oof ya, selam. bugün neyi düzeltiyoruz?',
+    sub: 'Ortaklıklar, öğrenciler, IMG/IPI ya da genel olarak uluslararası eğitim: ne isterseniz sorun.',
+    placeholder: "Otto'ya yazın…",
+    thinking: 'Düşünüyor',
+    suggestions: [
+      "Harvard, Koç ile nasıl karşılaştırılır?",
+      'Hangi ortaklıklar zayıflamak üzere ve neden?',
+      'Sıradaki ortağımız kim olmalı?',
+      'IMG ve IPI değerlerimizi sade bir dille açıkla.',
+    ],
+    clear: 'Yeni sohbet',
+  },
+};
+
+/** Otto's face (Dr. Osman Gültekin's illustrated portrait). */
+function OttoFace({ className }: { className?: string }) {
+  return <img src={OTTO.avatar} alt="" draggable={false} className={cn('rounded-full bg-white object-cover', className)} />;
+}
+
+function sourceLabel(source?: AskIrisSource, language?: string): { text: string; icon: typeof Cloud } | null {
+  if (!source) return null;
+  // Users see only whether Otto answered online or offline. Which model or
+  // service wrote the answer stays internal (it is logged, never shown).
+  const tr = language === 'tr';
+  if (source === 'claude' || source === 'cloud') return { text: tr ? 'Çevrimiçi' : 'Online', icon: Cloud };
+  return { text: tr ? 'Çevrimdışı' : 'Offline', icon: WifiOff };
+}
+
+/** Render an answer: paragraphs, "- " / "•" / "1." lists, faded footnotes. */
+function Answer({ text }: { text: string }) {
+  const blocks = text.split(/\n{2,}/);
+  return (
+    <div className="space-y-2.5">
+      {blocks.map((block, bi) => {
+        const lines = block.split('\n').filter((l) => l.trim());
+        const isList = lines.length > 0 && lines.every((l) => /^\s*([•\-*]|\d+[.)])\s/.test(l));
+        if (isList) {
+          return (
+            <ul key={bi} className="space-y-1.5">
+              {lines.map((l, li) => (
+                <li key={li} className="flex gap-2">
+                  <span className="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full bg-primary/70" />
+                  <span>{l.replace(/^\s*([•\-*]|\d+[.)])\s*/, '')}</span>
+                </li>
+              ))}
+            </ul>
+          );
+        }
+        const footnote = block.trim().startsWith('—');
+        return (
+          <p key={bi} className={cn('whitespace-pre-wrap', footnote && 'text-xs opacity-60')}>
+            {block}
+          </p>
+        );
+      })}
+    </div>
+  );
 }
 
 export function AskAI() {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const { selectedUniversity } = useUniversity();
-  const { language, t } = useLanguage();
+  const { language } = useLanguage();
+  const copy = language === 'tr' ? COPY.tr : COPY.en;
 
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages]);
 
-  const sendMessage = async () => {
-    if (!input.trim() || isLoading) return;
+  // Personal accounts keep their chat history (the sample account does not).
+  const { user } = useAuth();
+  const historyUser = user && user.email !== 'demo@iris.local' ? user.id : null;
+  const loadedFor = useRef<string | null>(null);
+  useEffect(() => {
+    loadedFor.current = null;
+    setMessages([]);
+    if (!historyUser) return;
+    let alive = true;
+    void import('@/lib/cloud').then(async ({ loadOttoChat }) => {
+      const saved = await loadOttoChat(historyUser);
+      if (!alive) return;
+      if (saved?.messages?.length) setMessages(saved.messages as Message[]);
+      loadedFor.current = historyUser;
+    });
+    return () => {
+      alive = false;
+    };
+  }, [historyUser]);
+  useEffect(() => {
+    if (!historyUser || loadedFor.current !== historyUser || messages.some((m) => m.streaming)) return;
+    const t = setTimeout(() => {
+      const keep = messages.map(({ role, content, source, notice, done }) => ({
+        role,
+        content,
+        source,
+        notice,
+        done: done ? (done === 'discarded' ? done : { ...done }) : undefined,
+      }));
+      void import('@/lib/cloud').then(({ saveOttoChat }) => saveOttoChat(historyUser, keep));
+    }, 800);
+    return () => clearTimeout(t);
+  }, [messages, historyUser]);
 
-    const userMessage = input.trim();
+  useEffect(() => {
+    if (isOpen) setTimeout(() => inputRef.current?.focus(), 150);
+  }, [isOpen]);
+
+  const send = async (text?: string) => {
+    const question = (text ?? input).trim();
+    if (!question || busy) return;
     setInput('');
-    setMessages((prev) => [...prev, { role: 'user', content: userMessage }]);
-    setIsLoading(true);
+    if (inputRef.current) inputRef.current.style.height = 'auto';
+    const history = messages
+      .filter((m) => !m.streaming && m.content)
+      .map((m) => ({ role: m.role, content: m.content }));
+    setMessages((prev) => [
+      ...prev,
+      { role: 'user', content: question },
+      { role: 'assistant', content: '', streaming: true },
+    ]);
+    setBusy(true);
 
-    try {
-      const { data, error } = await supabase.functions.invoke('ai-chat', {
-        body: {
-          message: userMessage,
-          university_id: selectedUniversity?.id,
-          university_name: selectedUniversity?.name,
-          language,
-        },
+    // Requests to draft or record something get a card to confirm, not an AI answer.
+    const actions = await import('@/lib/ottoActions');
+    const kind = actions.detectAction(question);
+    const email = actions.wantsEmail(question);
+    if (!kind && email) {
+      const content = actions.emailNote(language);
+      setMessages((prev) => {
+        const next = [...prev];
+        next[next.length - 1] = { role: 'assistant', content, source: 'engine' };
+        return next;
       });
-
-      if (error) throw error;
-
-      setMessages((prev) => [
-        ...prev,
-        { role: 'assistant', content: data.response },
-      ]);
-    } catch (error) {
-      console.error('Error sending message:', error);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: language === 'tr' 
-            ? 'Üzgünüm, isteğinizi işlerken bir hata oluştu. Lütfen tekrar deneyin.'
-            : 'I apologize, but I encountered an error processing your request. Please try again.',
-        },
-      ]);
-    } finally {
-      setIsLoading(false);
+      setBusy(false);
+      void import('@/lib/cloud').then(({ logOttoConversation }) =>
+        logOttoConversation({ question, reply: content, provider: 'otto-actions', intent: 'action:email', language, institution: selectedUniversity?.name })
+      );
+      return;
     }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage();
+    if (kind) {
+      const built = await actions.buildProposal(kind, question, selectedUniversity?.id ?? null, language);
+      const intro = 'error' in built ? built.error : actions.proposalIntro(built);
+      const content = email ? `${intro}\n\n${actions.emailNote(language)}` : intro;
+      setMessages((prev) => {
+        const next = [...prev];
+        next[next.length - 1] = { role: 'assistant', content, source: 'engine', proposal: 'error' in built ? undefined : built };
+        return next;
+      });
+      setBusy(false);
+      void import('@/lib/cloud').then(({ logOttoConversation }) =>
+        logOttoConversation({ question, reply: content, provider: 'otto-actions', intent: `action:${kind}`, language, institution: selectedUniversity?.name })
+      );
+      return;
     }
+
+    const result = await askIris(
+      {
+        message: question,
+        university_id: selectedUniversity?.id,
+        university_name: selectedUniversity?.name,
+        language,
+        history,
+      },
+      (delta) =>
+        setMessages((prev) => {
+          const next = [...prev];
+          const last = next[next.length - 1];
+          next[next.length - 1] = { ...last, content: last.content + delta };
+          return next;
+        })
+    );
+
+    setMessages((prev) => {
+      const next = [...prev];
+      next[next.length - 1] = {
+        role: 'assistant',
+        content: result.response,
+        source: result.source,
+        notice: result.notice,
+      };
+      return next;
+    });
+    setBusy(false);
+    void import('@/lib/cloud').then(({ logOttoConversation }) =>
+      logOttoConversation({
+        question,
+        reply: ottoStyle(result.response),
+        provider: result.provider ?? result.source,
+        intent: result.intent,
+        language,
+        institution: selectedUniversity?.name,
+      })
+    );
   };
 
-  const placeholderExamples = language === 'tr' ? {
-    line1: '"Üniversitem neden düşük performans gösteriyor?"',
-    line2: '"Hangi bölümlere müdahale gerekiyor?"',
-    line3: '"Hangi ortaklıklar bize yardımcı olur?"',
-    ask: 'Kurumunuz hakkında bir soru sorun',
-    placeholder: 'Bir soru sorun...',
-    analyzing: 'Analiz ediliyor...',
-  } : {
-    line1: '"Why is my university underperforming?"',
-    line2: '"Which departments need intervention?"',
-    line3: '"Which partnerships would help us?"',
-    ask: 'Ask me anything about your institution',
-    placeholder: 'Ask a question...',
-    analyzing: 'Analyzing...',
-  };
+  // The search palette (and anything else) can open Ask Otto with a question.
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(() => {
+    const onAsk = (e: Event) => {
+      const question = (e as CustomEvent<{ question?: string }>).detail?.question;
+      setIsOpen(true);
+      if (question) void sendRef.current(question);
+    };
+    window.addEventListener('iris:ask', onAsk);
+    return () => window.removeEventListener('iris:ask', onAsk);
+  }, []);
 
   return (
     <>
-      <Button
+      {/* Floating orb */}
+      <button
+        type="button"
         onClick={() => setIsOpen(true)}
-        className={`fixed bottom-6 right-6 h-14 w-14 rounded-full shadow-lg ${isOpen ? 'hidden' : ''}`}
-        size="icon"
+        aria-label={copy.title}
+        data-tour="ask"
+        className={cn(
+          'fixed right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full text-white transition-all active:scale-95',
+          'bottom-[calc(env(safe-area-inset-bottom,0px)+6rem)] lg:bottom-6 lg:right-6',
+          'bg-gradient-to-br from-primary via-blue-500 to-violet-500 p-[3px] hover:scale-105',
+          'shadow-[0_10px_30px_-8px_hsl(var(--primary)/0.75)]',
+          isOpen && 'pointer-events-none scale-75 opacity-0'
+        )}
+        title={copy.title}
       >
-        <MessageSquare className="h-6 w-6" />
-      </Button>
+        <OttoFace className="h-full w-full" />
+        <span className="absolute -bottom-0.5 -right-0.5 rounded-full bg-primary px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-white ring-2 ring-white">AI</span>
+      </button>
 
       {isOpen && (
-        <div className="fixed bottom-6 right-6 z-50 flex h-[500px] w-[400px] flex-col overflow-hidden rounded-lg border border-border bg-background shadow-2xl animate-fade-in">
-          <div className="flex items-center justify-between border-b border-border bg-primary px-4 py-3">
-            <div className="flex items-center gap-2">
-              <MessageSquare className="h-5 w-5 text-primary-foreground" />
-              <span className="font-semibold text-primary-foreground">{language === 'tr' ? 'Yapay Zekaya Sor' : 'Ask AI'}</span>
+        <div
+          role="dialog"
+          aria-label={copy.title}
+          className={cn(
+            'glass-strong fixed z-50 flex flex-col overflow-hidden rounded-[28px] animate-fade-in',
+            'inset-x-2 bottom-[calc(env(safe-area-inset-bottom,0px)+0.5rem)] top-[calc(env(safe-area-inset-top,0px)+0.5rem)]',
+            'lg:inset-x-auto lg:bottom-6 lg:right-6 lg:top-auto lg:h-[min(680px,calc(100dvh-7rem))] lg:w-[430px]'
+          )}
+        >
+          {/* Header */}
+          <div className="flex items-center gap-3 px-4 pb-2 pt-4">
+            <span className="h-10 w-10 shrink-0 rounded-full bg-gradient-to-br from-primary via-blue-500 to-violet-500 p-[2px]">
+              <OttoFace className="h-full w-full" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 font-semibold leading-tight">
+                {copy.title}
+                <span className="rounded-full bg-primary/10 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-primary">AI</span>
+              </div>
+              <div className="truncate text-[11px] text-muted-foreground" title={copy.tag}>{copy.tag}</div>
+              {selectedUniversity && (
+                <div className="flex items-center gap-1 truncate text-xs text-muted-foreground">
+                  <Building2 className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{selectedUniversity.name}</span>
+                </div>
+              )}
             </div>
-            <Button
-              variant="ghost"
-              size="icon"
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setMessages([])}
+                disabled={busy}
+                aria-label={copy.clear}
+                title={copy.clear}
+                className="glass-pill flex h-9 w-9 items-center justify-center text-muted-foreground hover:text-foreground"
+              >
+                <RotateCcw className="h-4 w-4" />
+              </button>
+            )}
+            <button
+              type="button"
               onClick={() => setIsOpen(false)}
-              className="h-8 w-8 text-primary-foreground hover:bg-primary/80"
+              aria-label="Close"
+              className="glass-pill flex h-9 w-9 items-center justify-center text-muted-foreground hover:text-foreground"
             >
               <X className="h-4 w-4" />
-            </Button>
+            </button>
           </div>
 
-          {selectedUniversity && (
-            <div className="border-b border-border bg-secondary px-4 py-2">
-              <p className="text-xs text-muted-foreground">
-                {language === 'tr' ? 'Bağlam' : 'Context'}: <span className="font-medium text-foreground">{selectedUniversity.name}</span>
-              </p>
-            </div>
-          )}
-
-          <ScrollArea className="flex-1 p-4" ref={scrollRef}>
+          {/* Conversation */}
+          <div ref={scrollRef} className="scrollbar-thin flex-1 overflow-y-auto px-4 py-3">
             {messages.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center text-center">
-                <MessageSquare className="mb-3 h-10 w-10 text-muted-foreground/50" />
-                <p className="text-sm font-medium text-muted-foreground">
-                  {placeholderExamples.ask}
-                </p>
-                <div className="mt-4 space-y-2 text-xs text-muted-foreground">
-                  <p>{placeholderExamples.line1}</p>
-                  <p>{placeholderExamples.line2}</p>
-                  <p>{placeholderExamples.line3}</p>
+              <div className="flex min-h-full flex-col justify-end gap-4 pb-2">
+                <div>
+                  <div className="text-xl font-semibold tracking-tight">{copy.hello}</div>
+                  <p className="mt-1 text-sm text-muted-foreground">{copy.sub}</p>
+                </div>
+                <DeviceModelCard language={language} />
+                <div className="grid gap-2">
+                  {copy.suggestions.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => send(s)}
+                      className="glass-pill rounded-2xl px-4 py-3 text-left text-sm transition hover:brightness-105 active:scale-[0.99]"
+                    >
+                      {s}
+                    </button>
+                  ))}
                 </div>
               </div>
             ) : (
               <div className="space-y-4">
-                {messages.map((message, index) => (
-                  <div
-                    key={index}
-                    className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                  >
-                    <div
-                      className={`max-w-[85%] rounded-lg px-4 py-2 text-sm ${
-                        message.role === 'user'
-                          ? 'bg-primary text-primary-foreground'
-                          : 'bg-secondary text-secondary-foreground'
-                      }`}
-                    >
-                      <p className="whitespace-pre-wrap">{message.content}</p>
+                {messages.map((m, i) => {
+                  if (m.role === 'user') {
+                    return (
+                      <div key={i} className="flex justify-end">
+                        <div className="btn-liquid max-w-[85%] whitespace-pre-wrap rounded-[20px] rounded-br-md px-4 py-2.5 text-sm text-primary-foreground">
+                          {m.content}
+                        </div>
+                      </div>
+                    );
+                  }
+                  const label = sourceLabel(m.source, language);
+                  return (
+                    <div key={i} className="flex flex-col items-start gap-1">
+                      <div className="flex max-w-full items-end gap-2">
+                      <OttoFace className="mb-0.5 h-7 w-7 shrink-0 ring-1 ring-black/5" />
+                      <div className="glass max-w-[calc(92%-2.25rem)] rounded-[20px] rounded-bl-md px-4 py-3 text-sm leading-relaxed">
+                        {m.streaming && !m.content ? (
+                          <span className="flex items-center gap-2 text-muted-foreground">
+                            {copy.thinking}
+                            <span className="flex gap-1">
+                              {[0, 1, 2].map((d) => (
+                                <span
+                                  key={d}
+                                  className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary/70"
+                                  style={{ animationDelay: `${d * 150}ms` }}
+                                />
+                              ))}
+                            </span>
+                          </span>
+                        ) : (
+                          <>
+                            <Answer text={ottoStyle(m.content)} />
+                            {m.streaming && (
+                              <span className="ml-0.5 inline-block h-4 w-[2px] translate-y-0.5 animate-pulse bg-primary" />
+                            )}
+                          </>
+                        )}
+                      </div>
+                      </div>
+                      {m.proposal && (
+                        <div className="w-full pl-9">
+                          <ActionCard
+                            proposal={m.proposal}
+                            done={m.done}
+                            onDone={(result, final) =>
+                              setMessages((prev) => prev.map((x, j) => (j === i ? { ...x, proposal: final, done: result } : x)))
+                            }
+                          />
+                        </div>
+                      )}
+                      {label && !m.proposal && (
+                        <div className="flex items-center gap-1 pl-11 pr-2 text-[11px] text-muted-foreground">
+                          <label.icon className="h-3 w-3" />
+                          {label.text}
+                        </div>
+                      )}
+
                     </div>
-                  </div>
-                ))}
-                {isLoading && (
-                  <div className="flex justify-start">
-                    <div className="flex items-center gap-2 rounded-lg bg-secondary px-4 py-2 text-sm text-muted-foreground">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>{placeholderExamples.analyzing}</span>
-                    </div>
-                  </div>
-                )}
+                  );
+                })}
               </div>
             )}
-          </ScrollArea>
+          </div>
 
-          <div className="border-t border-border p-4">
-            <div className="flex gap-2">
-              <Input
+          {/* Composer */}
+          <div className="p-3">
+            {messages.length > 0 && <DeviceModelCard language={language} compact />}
+            <div className="glass-pill flex items-end gap-2 rounded-[24px] p-1.5 pl-4">
+              <textarea
+                ref={inputRef}
+                rows={1}
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder={placeholderExamples.placeholder}
-                disabled={isLoading}
-                className="flex-1"
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  e.target.style.height = 'auto';
+                  e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    send();
+                  }
+                }}
+                placeholder={copy.placeholder}
+                className="max-h-[120px] flex-1 resize-none bg-transparent py-2 text-[15px] outline-none placeholder:text-muted-foreground"
               />
-              <Button onClick={sendMessage} disabled={isLoading || !input.trim()} size="icon">
-                <Send className="h-4 w-4" />
-              </Button>
+              <button
+                type="button"
+                onClick={() => send()}
+                disabled={busy || !input.trim()}
+                aria-label="Send"
+                className="btn-liquid flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-primary-foreground transition disabled:opacity-40"
+              >
+                <ArrowUp className="h-5 w-5" />
+              </button>
             </div>
+            <p className="px-3 pt-1.5 text-center text-[10.5px] leading-snug text-muted-foreground">{copy.trainNote}</p>
           </div>
         </div>
       )}

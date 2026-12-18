@@ -9,6 +9,7 @@ import { useUniversity } from '@/contexts/UniversityContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/integrations/supabase/client';
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
+import { PageHero, HeroStat, StatTile, NetworkMap, BarList } from '@/components/visual';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend, PieChart as RechartsPieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
 
 interface PartnerSummary {
@@ -156,28 +157,40 @@ export default function PartnerAnalytics() {
   const totalStudentExchanges = partnerSummaries.reduce((sum, p) => sum + p.totalStudents, 0);
   const totalFunding = partnerSummaries.reduce((sum, p) => sum + p.funding, 0);
   const totalPublications = partnerSummaries.reduce((sum, p) => sum + p.publications, 0);
-  const avgSatisfaction = partnerSummaries.filter(p => p.satisfaction > 0).length > 0 ? (partnerSummaries.filter(p => p.satisfaction > 0).reduce((sum, p) => sum + p.satisfaction, 0) / partnerSummaries.filter(p => p.satisfaction > 0).length).toFixed(1) : '—';
+  const avgSatisfaction = partnerSummaries.filter(p => p.satisfaction > 0).length > 0 ? (partnerSummaries.filter(p => p.satisfaction > 0).reduce((sum, p) => sum + p.satisfaction, 0) / partnerSummaries.filter(p => p.satisfaction > 0).length).toFixed(1) : 'n/a';
+
+  const mapPoints = partnerSummaries.map(p => ({ id: p.id, name: p.name, country: p.country, weight: 1 + p.totalStudents, detail: `${p.totalStudents} students` }));
 
   if (isLoading) return <div className="flex h-64 items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="space-y-2">
-        <h1 className="text-3xl font-semibold tracking-tight">{t('analytics.title')}</h1>
-        <p className="text-muted-foreground">{t('analytics.subtitle')} {selectedUniversity?.name}</p>
+      <PageHero icon={BarChart3} title={t('analytics.title')} subtitle={<>How each partnership performs for <b className="text-foreground">{selectedUniversity?.name}</b></>} tone="blue">
+        <HeroStat icon={Building2} value={totalPartners} label={t('analytics.partners').toLowerCase()} tone="blue" />
+        <HeroStat icon={Globe} value={totalCountries} label={t('analytics.countries').toLowerCase()} tone="sky" />
+      </PageHero>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:gap-4 xl:grid-cols-4">
+        <StatTile icon={Users} label={t('analytics.exchanges')} value={totalStudentExchanges} tone="emerald" spark={mobilityTrend.length > 1 ? mobilityTrend.map(m => m.incoming + m.outgoing) : undefined} hint="students, all years" />
+        <StatTile icon={DollarSign} label={t('analytics.funding')} value={`$${(totalFunding / 1000).toFixed(0)}K`} tone="amber" hint="joint funding" />
+        <StatTile icon={BookOpen} label={t('analytics.publications')} value={totalPublications} tone="violet" hint="co-authored" />
+        <StatTile icon={Star} label={t('analytics.avgSatisfaction')} value={`${avgSatisfaction}/10`} tone="sky"
+          ring={avgSatisfaction !== 'n/a' ? { value: Number(avgSatisfaction), max: 10, title: 'Average satisfaction out of 10' } : undefined} hint="partner survey" />
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-6">
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><Building2 className="h-5 w-5 text-primary" /><div><p className="text-xs text-muted-foreground">{t('analytics.partners')}</p><p className="text-2xl font-bold">{totalPartners}</p></div></div></CardContent></Card>
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><Globe className="h-5 w-5 text-blue-600" /><div><p className="text-xs text-muted-foreground">{t('analytics.countries')}</p><p className="text-2xl font-bold">{totalCountries}</p></div></div></CardContent></Card>
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><Users className="h-5 w-5 text-green-600" /><div><p className="text-xs text-muted-foreground">{t('analytics.exchanges')}</p><p className="text-2xl font-bold">{totalStudentExchanges}</p></div></div></CardContent></Card>
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><DollarSign className="h-5 w-5 text-amber-600" /><div><p className="text-xs text-muted-foreground">{t('analytics.funding')}</p><p className="text-2xl font-bold">${(totalFunding / 1000).toFixed(0)}K</p></div></div></CardContent></Card>
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><BookOpen className="h-5 w-5 text-purple-600" /><div><p className="text-xs text-muted-foreground">{t('analytics.publications')}</p><p className="text-2xl font-bold">{totalPublications}</p></div></div></CardContent></Card>
-        <Card><CardContent className="pt-6"><div className="flex items-center gap-3"><Star className="h-5 w-5 text-yellow-500" /><div><p className="text-xs text-muted-foreground">{t('analytics.avgSatisfaction')}</p><p className="text-2xl font-bold">{avgSatisfaction}/10</p></div></div></CardContent></Card>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Card className="min-w-0 lg:col-span-2"><CardContent className="p-4">
+          <p className="mb-2 flex items-center gap-2 text-sm font-semibold"><Globe className="h-4 w-4 text-blue-600" />{t('analytics.partnerDistByCountry')}</p>
+          <NetworkMap points={mapPoints} homeCountry={selectedUniversity?.country} homeLabel={selectedUniversity?.name ?? 'Home'} height={280} />
+        </CardContent></Card>
+        <Card className="min-w-0"><CardContent className="p-4">
+          <p className="mb-3 text-sm font-semibold">Top countries</p>
+          <BarList data={countryStats.map(c => ({ label: c.country, value: c.partners, hint: `${c.students} ${t('analytics.studentsExchanged')}` }))} limit={6} />
+        </CardContent></Card>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <Card className="min-w-0">
           <CardHeader><CardTitle className="flex items-center gap-2 text-base"><BarChart3 className="h-4 w-4" />{t('analytics.studentMobilityTrend')}</CardTitle><CardDescription>{t('analytics.incomingVsOutgoing')}</CardDescription></CardHeader>
           <CardContent>{mobilityTrend.length > 0 ? (
             <ChartContainer config={{ incoming: { label: t('dashboard.incoming'), color: 'hsl(142 76% 36%)' }, outgoing: { label: t('dashboard.outgoing'), color: 'hsl(var(--primary))' } }} className="h-[250px] w-full">
@@ -187,7 +200,7 @@ export default function PartnerAnalytics() {
             </ChartContainer>
           ) : <div className="flex h-[250px] items-center justify-center text-muted-foreground">{t('analytics.noMobilityData')}</div>}</CardContent>
         </Card>
-        <Card>
+        <Card className="min-w-0">
           <CardHeader><CardTitle className="flex items-center gap-2 text-base"><TrendingUp className="h-4 w-4" />{t('analytics.agreementTypeDist')}</CardTitle><CardDescription>{t('analytics.partnersByProgram')}</CardDescription></CardHeader>
           <CardContent>{programDistribution.length > 0 ? (
             <div className="h-[250px] w-full">
@@ -197,11 +210,6 @@ export default function PartnerAnalytics() {
           ) : <div className="flex h-[250px] items-center justify-center text-muted-foreground">{t('analytics.noProgramData')}</div>}</CardContent>
         </Card>
       </div>
-
-      <Card>
-        <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Globe className="h-4 w-4" />{t('analytics.partnerDistByCountry')}</CardTitle></CardHeader>
-        <CardContent><div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">{countryStats.slice(0, 12).map((cs) => (<div key={cs.country} className="flex items-center justify-between rounded-lg border p-3"><div><p className="font-medium text-sm">{cs.country}</p><p className="text-xs text-muted-foreground">{cs.students} {t('analytics.studentsExchanged')}</p></div><Badge variant="outline">{cs.partners} {t('analytics.partnersLabel')}</Badge></div>))}</div></CardContent>
-      </Card>
 
       <Card>
         <CardHeader>

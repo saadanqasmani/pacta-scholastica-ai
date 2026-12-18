@@ -1,0 +1,151 @@
+# Builds IRIS for Windows (portable .exe) and Android (.apk) on every push,
+# then uploads both to the private, code-locked download store behind
+# saadanqasmani.com/iris (More > Download the app). Nothing is published
+# as a public GitHub Release. The upload proves it comes from this
+# repository with a short-lived GitHub OIDC token, so no secret is needed.
+name: Build IRIS apps
+
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Package portable .exe
+        run: npx electron-builder --win portable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iris-windows
+          path: release/*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          # Reuse downloaded Gradle/Maven dependencies between runs
+          # (fewer requests to Maven Central, faster builds).
+          cache: gradle
+      - run: npm ci
+      - run: npm run build
+      - name: Sync web build into the Android project
+        run: npx cap sync android
+
+      # Stable release signing when the repository secret exists, so each
+      # new APK installs as an update (keeping the app's data). Without it,
+      # the APK is signed with a per-build debug key.
+      - name: Build signed release APK
+        if: env.KEYSTORE_B64 != ''
+        working-directory: android
+        env:
+          IRIS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          IRIS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          IRIS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/iris.keystore"
+          export IRIS_KEYSTORE_PATH="$RUNNER_TEMP/iris.keystore"
+          # Fail early with a readable message if a secret was pasted wrongly.
+          if [ -z "$IRIS_KEYSTORE_PASSWORD" ] || [ -z "$IRIS_KEY_ALIAS" ] || [ -z "$IRIS_KEY_PASSWORD" ]; then
+            echo "::error::ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD secrets are all required"; exit 1
+          fi
+          if ! keytool -list -keystore "$IRIS_KEYSTORE_PATH" -storepass "$IRIS_KEYSTORE_PASSWORD" -alias "$IRIS_KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::Keystore could not be opened: check ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS"; exit 1
+          fi
+          # Public certificate fingerprint (safe to show) to confirm which key signed the build.
+          keytool -list -v -keystore "$IRIS_KEYSTORE_PATH" -storepass "$IRIS_KEYSTORE_PASSWORD" -alias "$IRIS_KEY_ALIAS" | grep 'SHA256:'
+          for attempt in 1 2 3; do
+            ./gradlew assembleRelease --no-daemon && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            echo "Gradle attempt $attempt failed (often a transient download error); retrying in $((attempt * 45))s"
+            sleep $((attempt * 45))
+          done
+          mkdir -p ../release && cp app/build/outputs/apk/release/app-release.apk ../release/IRIS-android.apk
+
+      - name: Build APK (debug-signed)
+        if: env.KEYSTORE_B64 == ''
+        working-directory: android
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew assembleDebug --no-daemon && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            echo "Gradle attempt $attempt failed (often a transient download error); retrying in $((attempt * 45))s"
+            sleep $((attempt * 45))
+          done
+          mkdir -p ../release && cp app/build/outputs/apk/debug/app-debug.apk ../release/IRIS-android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iris-android
+          path: release/IRIS-android.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  upload:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-apps
+          merge-multiple: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Upload installers to the private download store
+        run: |
+          mkdir -p "$RUNNER_TEMP/up" && cd "$RUNNER_TEMP/up"
+          npm init -y > /dev/null
+          npm i --no-audit --no-fund @vercel/blob@3.0.0 > /dev/null
+          cat > up.mjs <<'JS'
+          import { readFile } from "node:fs/promises";
+          import { basename } from "node:path";
+          import { upload } from "@vercel/blob/client";
+
+          async function oidc() {
+            const url = `${process.env.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=saadanqasmani.com/iris-app-upload`;
+            const r = await fetch(url, { headers: { Authorization: `Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` } });
+            if (!r.ok) throw new Error(`OIDC token request failed: ${r.status}`);
+            return (await r.json()).value;
+          }
+
+          const [platform, file, type] = process.argv.slice(2);
+          const body = new Blob([await readFile(file)], { type });
+          const res = await upload(`iris-apps/${platform}/${basename(file)}`, body, {
+            access: "private",
+            handleUploadUrl: "https://www.saadanqasmani.com/api/iris/app-upload",
+            clientPayload: await oidc(),
+            contentType: type,
+            multipart: true,
+          });
+          console.log(`Uploaded ${platform}: ${res.pathname}`);
+          JS
+          cd "$GITHUB_WORKSPACE"
+          exe=$(ls dist-apps/*.exe | head -1)
+          node "$RUNNER_TEMP/up/up.mjs" windows "$exe" application/vnd.microsoft.portable-executable
+          node "$RUNNER_TEMP/up/up.mjs" android dist-apps/IRIS-android.apk application/vnd.android.package-archive

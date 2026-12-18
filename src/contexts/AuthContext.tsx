@@ -1,6 +1,15 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
+import { HOME_ID } from '@/data/demoSeed';
+
+/**
+ * The sample-network account. It lives only in this browser, like every
+ * IRIS account on the web edition, so the password guards nothing; it only
+ * lets "Explore the sample network" be one click.
+ */
+const DEMO_EMAIL = 'demo@iris.local';
+const DEMO_PASSWORD = 'iris-sample-network';
 
 interface Profile {
   id: string;
@@ -21,6 +30,8 @@ interface AuthContextType {
   signOut: () => Promise<void>;
   updateProfile: (updates: Partial<Profile>) => Promise<{ error: Error | null }>;
   refreshProfile: () => Promise<void>;
+  /** Sign in to the sample network, creating its account on first use. */
+  startDemo: () => Promise<{ error: Error | null }>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -109,6 +120,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { error: error as Error | null };
   };
 
+  const startDemo = async () => {
+    // Make sure the account exists and points at the sample institution
+    // before signing in, so the first profile read is already complete.
+    const { data: existing } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('email', DEMO_EMAIL)
+      .maybeSingle();
+    if (!existing) {
+      const { error } = await signUp(DEMO_EMAIL, DEMO_PASSWORD, 'Sample coordinator');
+      if (error) return { error };
+      await supabase.auth.signOut();
+    }
+    const { error: updateError } = await supabase
+      .from('profiles')
+      .update({ university_id: HOME_ID, role: 'master' })
+      .eq('email', DEMO_EMAIL);
+    if (updateError) return { error: updateError as Error };
+    return signIn(DEMO_EMAIL, DEMO_PASSWORD);
+  };
+
   const signOut = async () => {
     await supabase.auth.signOut();
     setUser(null);
@@ -143,6 +175,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signOut,
         updateProfile,
         refreshProfile,
+        startDemo,
       }}
     >
       {children}
