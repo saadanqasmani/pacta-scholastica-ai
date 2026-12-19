@@ -8,7 +8,7 @@ import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
-import { Calculator, Gauge, History, Trash2, FlaskConical, ArrowRight, Building2, TrendingDown, FileDown } from 'lucide-react';
+import { Calculator, Gauge, History, Trash2, FlaskConical, ArrowRight, Building2, TrendingDown, FileDown, RotateCcw, ListChecks } from 'lucide-react';
 import { toast } from 'sonner';
 import { PageHero, HeroStat, ProgressRing, MoreDetails } from '@/components/visual';
 import { useUniversity } from '@/contexts/UniversityContext';
@@ -20,7 +20,7 @@ import {
   INSTITUTION_A_EXAMPLE,
   Band,
 } from '@/lib/imgIpi';
-import { forecastInterventions, roadmapInterventions } from '@/lib/imgIpiForecast';
+import { forecastInterventions, roadmapInterventions, buildActionPlan, type PlanTier, type PlanEntry } from '@/lib/imgIpiForecast';
 import { generateAssessmentReport } from '@/lib/assessmentReport';
 
 const DEFAULT_INPUTS: IMGIPIInputs = {
@@ -141,12 +141,27 @@ function BoolField({
   );
 }
 
+const TIER_META: Record<PlanTier, { title: string; hint: string; cls: string }> = {
+  now: { title: 'Fix now', hint: 'Largest shortfalls. Start here this term.', cls: 'border-l-red-500' },
+  next: { title: 'Plan next', hint: 'Real but smaller gaps. Schedule them after the urgent ones.', cls: 'border-l-amber-500' },
+  keep: { title: 'Keep doing', hint: 'Strengths. Protect them while you fix the rest.', cls: 'border-l-emerald-500' },
+};
+
+function whyText(e: PlanEntry): string {
+  const pct = Math.round(e.share * 100);
+  if (e.tier === 'keep') return `${e.raw}. Little or no gap here, so it is a strength to keep.`;
+  return e.side === 'gap'
+    ? `${e.raw}. This explains about ${pct}% of your total gap (IMG).`
+    : `${e.raw}. This explains about ${pct}% of what holds your capacity (IPI) back.`;
+}
+
 export default function Diagnostics() {
   const { selectedUniversity } = useUniversity();
   const [inputs, setInputs] = useState<IMGIPIInputs>(DEFAULT_INPUTS);
   const [result, setResult] = useState<IMGIPIResult | null>(null);
   const [history, setHistory] = useState<SavedAssessment[]>([]);
   const [tab, setTab] = useState('assessment');
+  const [reportDate, setReportDate] = useState<string | null>(null);
 
   const set = <K extends keyof IMGIPIInputs>(key: K, value: IMGIPIInputs[K]) =>
     setInputs((prev) => ({ ...prev, [key]: value }));
@@ -166,6 +181,20 @@ export default function Diagnostics() {
   useEffect(() => {
     loadHistory();
   }, [loadHistory]);
+
+  // Open on the institution's latest report, not a blank test. Recompute
+  // from the saved answers so the report always uses the current engine.
+  const [openedFor, setOpenedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!selectedUniversity || openedFor === selectedUniversity.id) return;
+    if (history.length && history[0].university_id === selectedUniversity.id) {
+      setInputs(history[0].inputs);
+      setResult(computeIMGIPI(history[0].inputs));
+      setReportDate(history[0].created_at);
+      setTab('results');
+      setOpenedFor(selectedUniversity.id);
+    }
+  }, [history, selectedUniversity, openedFor]);
 
   const handleCalculate = async () => {
     const invalid =
@@ -188,6 +217,7 @@ export default function Diagnostics() {
     }
     const r = computeIMGIPI(inputs);
     setResult(r);
+    setReportDate(new Date().toISOString());
     setTab('results');
     if (selectedUniversity) {
       const row: SavedAssessment = {
@@ -245,11 +275,11 @@ export default function Diagnostics() {
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
-          <TabsTrigger value="assessment">
-            <Calculator className="h-4 w-4 mr-1" /> Assessment
-          </TabsTrigger>
           <TabsTrigger value="results" disabled={!result}>
-            <Gauge className="h-4 w-4 mr-1" /> Results
+            <Gauge className="h-4 w-4 mr-1" /> Report
+          </TabsTrigger>
+          <TabsTrigger value="assessment">
+            <Calculator className="h-4 w-4 mr-1" /> {history.length ? 'Retake assessment' : 'Assessment'}
           </TabsTrigger>
           <TabsTrigger value="history">
             <History className="h-4 w-4 mr-1" /> History ({history.length})
@@ -258,6 +288,11 @@ export default function Diagnostics() {
 
         {/* ----------------------------- ASSESSMENT ----------------------------- */}
         <TabsContent value="assessment" className="space-y-4">
+          {history.length > 0 && (
+            <div className="rounded-xl border border-violet-200 bg-violet-50/60 p-3 text-sm dark:border-violet-900 dark:bg-violet-950/30" data-testid="retake-note">
+              Filled in with your answers from {new Date(history[0].created_at).toLocaleDateString()}. Change what is different now and press Calculate: IRIS recalculates IMG and IPI, saves a new report and updates the advice.
+            </div>
+          )}
           <div className="flex justify-end">
             <Button variant="outline" size="sm" onClick={loadExample}>
               <FlaskConical className="h-4 w-4 mr-1" /> Load worked example (Institution A)
@@ -485,8 +520,107 @@ export default function Diagnostics() {
 
         {/* ------------------------------- RESULTS ------------------------------- */}
         <TabsContent value="results" className="space-y-4">
-          {result && (
-            <>
+          {result && (() => {
+            const plan = buildActionPlan(inputs, result);
+            const prev = history.find((h) => h.created_at < (reportDate ?? '9999'));
+            const tiers: PlanTier[] = ['now', 'next', 'keep'];
+            const steps = roadmapInterventions(inputs, 3);
+            return (
+              <>
+                <Card className="border-l-4 border-l-violet-500" data-testid="diagnosis-summary">
+                  <CardHeader className="pb-2">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <CardDescription>
+                          Full diagnosis{reportDate ? `, assessed ${new Date(reportDate).toLocaleDateString()}` : ''}
+                        </CardDescription>
+                        <CardTitle className="mt-1">{result.profile.title}</CardTitle>
+                      </div>
+                      <Button onClick={() => setTab('assessment')} data-testid="retake">
+                        <RotateCcw className="h-4 w-4 mr-1" /> Retake with new numbers
+                      </Button>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-3 text-sm">
+                    <p>
+                      Gap <b>IMG {result.img.toFixed(3)}</b> ({result.imgBand}) and capacity <b>IPI {result.ipi.toFixed(3)}</b> ({result.ipiBand}).
+                      {' '}Largest gap: <b>{[['Information asymmetry', result.ia.score], ['Workflow fragmentation', result.wf.score], ['Digital infrastructure', result.did.score]].sort((a, b) => (b[1] as number) - (a[1] as number))[0][0]}</b>.
+                      {' '}{plan.filter((p) => p.tier === 'now').length} items to fix now, {plan.filter((p) => p.tier === 'next').length} to plan next, {plan.filter((p) => p.tier === 'keep').length} strengths to keep.
+                    </p>
+                    <p className="text-muted-foreground">{result.profile.implication}</p>
+                    {prev && (
+                      <p className="text-xs" data-testid="since-last">
+                        Since the assessment of {new Date(prev.created_at).toLocaleDateString()}: IMG {prev.result.img.toFixed(3)} → {result.img.toFixed(3)}
+                        <span className={result.img <= prev.result.img ? 'text-green-700' : 'text-red-600'}> ({(result.img - prev.result.img >= 0 ? '+' : '') + (result.img - prev.result.img).toFixed(3)})</span>
+                        , IPI {prev.result.ipi.toFixed(3)} → {result.ipi.toFixed(3)}
+                        <span className={result.ipi >= prev.result.ipi ? 'text-green-700' : 'text-red-600'}> ({(result.ipi - prev.result.ipi >= 0 ? '+' : '') + (result.ipi - prev.result.ipi).toFixed(3)})</span>
+                      </p>
+                    )}
+                  </CardContent>
+                </Card>
+
+                <Card data-testid="action-plan">
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2"><ListChecks className="h-5 w-5 text-primary" /> Action plan</CardTitle>
+                    <CardDescription>
+                      Every checklist item, sorted by how much it holds you back, with the part of the organization that owns it and the fix.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-5">
+                    {tiers.map((tier) => {
+                      const list = plan.filter((p) => p.tier === tier);
+                      if (!list.length) return null;
+                      const meta = TIER_META[tier];
+                      return (
+                        <div key={tier} data-testid={`plan-${tier}`}>
+                          <p className="text-sm font-semibold">{meta.title} <span className="font-normal text-muted-foreground">· {meta.hint}</span></p>
+                          <div className="mt-2 space-y-2">
+                            {list.map((e) => (
+                              <div key={e.key} className={`rounded-lg border border-l-4 ${meta.cls} p-3`}>
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                  <div className="min-w-0 space-y-0.5">
+                                    <p className="text-sm font-medium">{e.label}</p>
+                                    <p className="text-xs text-muted-foreground">Owner: {e.area}</p>
+                                  </div>
+                                  {e.route && tier !== 'keep' && (
+                                    <Button variant="outline" size="sm" asChild>
+                                      <Link to={e.route}>Open <ArrowRight className="h-3 w-3 ml-1" /></Link>
+                                    </Button>
+                                  )}
+                                </div>
+                                <p className="mt-1.5 text-sm">{whyText(e)}</p>
+                                {tier !== 'keep' && <p className="text-sm text-muted-foreground">Fix: {e.fix}</p>}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </CardContent>
+                </Card>
+
+                {steps.length >= 2 && (
+                  <Card data-testid="roadmap">
+                    <CardHeader>
+                      <CardTitle>Suggested order</CardTitle>
+                      <CardDescription>Each step is the best next move on top of the ones before it, recalculated with the same equations.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <ol className="space-y-1.5 text-sm">
+                        {steps.map((st, k) => (
+                          <li key={st.intervention.id} className="flex items-center justify-between gap-3">
+                            <span><span className="font-mono text-muted-foreground">{k + 1}.</span> {st.intervention.title}</span>
+                            <span className="shrink-0 text-right text-xs">
+                              IMG <span className="font-mono">{st.img.toFixed(3)}</span> · IPI <span className="font-mono">{st.ipi.toFixed(3)}</span>{' '}
+                              <Badge variant="outline" className={ipiBandColor(st.ipiBand)}>{st.ipiBand}</Badge>
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    </CardContent>
+                  </Card>
+                )}
+
               <div className="flex justify-end">
                 <Button
                   variant="outline"
@@ -692,27 +826,6 @@ export default function Diagnostics() {
                           </div>
                         </div>
                       ))}
-                      {(() => {
-                        const steps = roadmapInterventions(inputs, 3);
-                        if (steps.length < 2) return null;
-                        return (
-                          <div className="rounded-lg border p-3" data-testid="roadmap">
-                            <p className="text-sm font-semibold">Suggested order</p>
-                            <p className="mb-2 text-xs text-muted-foreground">Each step is the best next move on top of the ones before it.</p>
-                            <ol className="space-y-1.5 text-sm">
-                              {steps.map((st, k) => (
-                                <li key={st.intervention.id} className="flex items-center justify-between gap-3">
-                                  <span><span className="font-mono text-muted-foreground">{k + 1}.</span> {st.intervention.title}</span>
-                                  <span className="shrink-0 text-right text-xs">
-                                    IMG <span className="font-mono">{st.img.toFixed(3)}</span> · IPI <span className="font-mono">{st.ipi.toFixed(3)}</span>{' '}
-                                    <Badge variant="outline" className={ipiBandColor(st.ipiBand)}>{st.ipiBand}</Badge>
-                                  </span>
-                                </li>
-                              ))}
-                            </ol>
-                          </div>
-                        );
-                      })()}
                       {forecast.combined && (
                         <div className="flex items-center justify-between gap-4 border-2 border-primary rounded-lg p-3 bg-primary/5">
                           <p className="text-sm font-semibold">All interventions combined</p>
@@ -736,8 +849,9 @@ export default function Diagnostics() {
                   </Card>
                 );
               })()}
-            </>
-          )}
+              </>
+            );
+          })()}
         </TabsContent>
 
         {/* ------------------------------- HISTORY ------------------------------- */}
@@ -773,7 +887,8 @@ export default function Diagnostics() {
                     size="sm"
                     onClick={() => {
                       setInputs(h.inputs);
-                      setResult(h.result);
+                      setResult(computeIMGIPI(h.inputs));
+                      setReportDate(h.created_at);
                       setTab('results');
                     }}
                   >

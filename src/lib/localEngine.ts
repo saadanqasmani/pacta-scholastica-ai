@@ -14,8 +14,8 @@
 import { db, ensureSeeded } from '@/lib/localdb';
 import { searchLibrary } from '@/lib/libraryIndex';
 import { factsFor, factsForPrompt } from '@/data/universityFacts';
-import type { IMGIPIResult, IMGIPIInputs } from '@/lib/imgIpi';
-import { forecastInterventions, roadmapInterventions } from '@/lib/imgIpiForecast';
+import { computeIMGIPI, type IMGIPIResult, type IMGIPIInputs } from '@/lib/imgIpi';
+import { forecastInterventions, roadmapInterventions, buildActionPlan } from '@/lib/imgIpiForecast';
 import { DIM_LABEL, portfolioCoverage } from '@/lib/matchmaker';
 
 type Row = Record<string, unknown>;
@@ -582,6 +582,19 @@ export async function buildChatContext(
                   '.'
               );
             }
+          } catch {
+            // best-effort
+          }
+          try {
+            const plan = buildActionPlan(d.assessment.inputs, computeIMGIPI(d.assessment.inputs));
+            const now = plan.filter((p) => p.tier === 'now').slice(0, 5);
+            const keep = plan.filter((p) => p.tier === 'keep').slice(0, 3);
+            if (now.length)
+              lines.push(
+                'Action plan, fix now (owner, share of the shortfall): ' +
+                  now.map((p) => `${p.label} (${p.area}, ~${Math.round(p.share * 100)}% of ${p.side === 'gap' ? 'IMG' : 'the IPI shortfall'}): ${p.fix}`).join('; ') +
+                  (keep.length ? `. Strengths to keep: ${keep.map((p) => p.label).join(', ')}.` : '.')
+              );
           } catch {
             // best-effort
           }

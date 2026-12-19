@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { syncStatusBar } from '@/lib/nativeShell';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTheme } from 'next-themes';
 import {
   Eye,
@@ -14,7 +14,10 @@ import {
   Globe,
   Compass,
   Mail,
+  Menu,
 } from 'lucide-react';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { SidebarNav } from './Navigation';
 import { emailUnderDevelopment } from '@/components/email/ConnectEmail';
 import { useAuth } from '@/contexts/AuthContext';
 import { useUniversity } from '@/contexts/UniversityContext';
@@ -41,7 +44,7 @@ import {
   CommandList,
 } from '@/components/ui/command';
 import { cn } from '@/lib/utils';
-import { NAV_GROUPS, groupForPath } from './navConfig';
+import { groupForPath } from './navConfig';
 import { CommandPalette } from '@/components/layout/CommandPalette';
 import { startTour } from '@/components/tour/tourSteps';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -56,7 +59,7 @@ function TourButton() {
           onClick={startTour}
           data-tour="tour-button"
           aria-label="Take the tour"
-          className="glass-pill flex h-10 shrink-0 items-center justify-center gap-1.5 px-2.5 text-sm font-medium text-primary transition hover:brightness-105 2xl:px-3.5"
+          className="glass-pill hidden h-10 shrink-0 items-center justify-center gap-1.5 px-2.5 text-sm font-medium text-primary transition hover:brightness-105 sm:flex 2xl:px-3.5"
         >
           <Compass className="h-4 w-4" />
           <span className="hidden 2xl:inline">Tour</span>
@@ -240,10 +243,29 @@ export function Header() {
   }, [resolvedTheme]);
   const { selectedUniversity, isMaster } = useUniversity();
   const active = groupForPath(pathname);
+  const [drawer, setDrawer] = useState(false);
 
   return (
     <header className="sticky top-0 z-40 px-3 pt-3 md:px-4">
-      <div className="glass-strong mx-auto flex h-16 max-w-[1400px] items-center gap-3 rounded-[22px] px-3 md:px-4">
+      <div className="glass-strong flex h-16 items-center gap-2 rounded-[22px] px-3 sm:gap-3 md:px-4">
+        {/* Phone and tablet: open every window and screen in a drawer */}
+        <button
+          type="button"
+          onClick={() => setDrawer(true)}
+          aria-label="Open menu"
+          data-testid="menu-button"
+          className="glass-pill flex h-10 w-10 shrink-0 items-center justify-center lg:hidden"
+        >
+          <Menu className="h-5 w-5" />
+        </button>
+        <Sheet open={drawer} onOpenChange={setDrawer}>
+          <SheetContent side="left" className="flex h-[100dvh] max-h-[100dvh] w-[17rem] flex-col p-0">
+            <SheetTitle className="sr-only">IRIS menu</SheetTitle>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-10 pt-12" data-testid="menu-drawer">
+              <SidebarNav onNavigate={() => setDrawer(false)} />
+            </div>
+          </SheetContent>
+        </Sheet>
         {/* Brand */}
         <Link to="/" className="flex shrink-0 items-center gap-2.5">
           <span className="relative flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-primary via-blue-500 to-violet-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_16px_-6px_hsl(var(--primary)/0.7)]">
@@ -251,39 +273,15 @@ export function Header() {
           </span>
           <span className="leading-tight">
             <span className="block text-base font-semibold tracking-tight">IRIS</span>
-            <span className="hidden text-[11px] text-muted-foreground 2xl:block">
+            <span className="hidden text-[11px] text-muted-foreground xl:block">
               International Relations Intelligent System
             </span>
-            <span className="block text-[11px] text-muted-foreground lg:hidden">{active.label}</span>
+            <span className="hidden text-[11px] text-muted-foreground sm:block xl:hidden">{active.label}</span>
           </span>
         </Link>
 
-        {/* Windows — desktop segmented control */}
-        <nav aria-label="Windows" data-tour="windows" className="mx-auto hidden lg:block">
-          <div className="glass-pill flex items-center gap-0.5 p-1">
-            {NAV_GROUPS.map((g) => {
-              const isActive = g.key === active.key;
-              const Icon = g.icon;
-              return (
-                <NavLink
-                  key={g.key}
-                  to={g.items[0].to}
-                  data-tour-window={g.key}
-                  className={cn(
-                    'flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium transition-all',
-                    isActive ? 'glass-active text-primary' : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  <Icon className="h-4 w-4" />
-                  {g.label}
-                </NavLink>
-              );
-            })}
-          </div>
-        </nav>
-
         {/* Right cluster */}
-        <div className="ml-auto flex items-center gap-2 lg:ml-0">
+        <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
           <CommandPalette />
           <TourButton />
           {isMaster ? (

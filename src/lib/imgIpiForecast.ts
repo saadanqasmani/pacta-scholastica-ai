@@ -6,7 +6,7 @@
  * equations on the assessment inputs with that single item improved —
  * exact framework mathematics, not an AI estimate.
  */
-import { computeIMGIPI, IMGIPIInputs, IMGIPIResult, imgBandOf, ipiBandOf, Band } from '@/lib/imgIpi';
+import { computeIMGIPI, IMGIPIInputs, IMGIPIResult, imgBandOf, ipiBandOf, Band, type DimensionResult } from '@/lib/imgIpi';
 
 export interface Intervention {
   id: string;
@@ -190,4 +190,84 @@ export function roadmapInterventions(inputs: IMGIPIInputs, steps = 3): RoadmapSt
     out.push({ intervention: next.intervention, img: r.img, imgBand: r.imgBand, ipi: r.ipi, ipiBand: r.ipiBand });
   }
   return out;
+}
+
+// ── Action plan: the diagnosis turned into who fixes what, and in which order ──
+export type PlanTier = 'now' | 'next' | 'keep';
+export interface PlanEntry {
+  key: string;
+  label: string;
+  raw: string;
+  score: number;
+  /** Share of the total gap (IMG) or of the capacity shortfall (IPI) this item explains. */
+  share: number;
+  side: 'gap' | 'capacity';
+  area: string;
+  fix: string;
+  route?: string;
+  tier: PlanTier;
+}
+
+/** Which part of the organization owns each item, and the concrete fix. */
+const ITEM_OWNER: Record<string, { area: string; fix: string; route?: string }> = {
+  '1': { area: 'International office (partner search)', fix: 'Shortlist partner candidates within a week, using Partner Discovery and the Matchmaker.', route: '/matchmaker' },
+  '2': { area: 'International office (search tools)', fix: 'Widen the partner-search sources the office actually uses; IRIS brings them into one search.', route: '/partners' },
+  '3': { area: 'International office (procedures)', fix: 'Write down the partner discovery steps and share them with every faculty.', route: '/library' },
+  '4': { area: 'Rectorate, legal office and faculty boards', fix: 'Cut the number of sign-offs an MOU needs and run approvals in parallel.', route: '/mou' },
+  '5': { area: 'Legal office and the approval chain', fix: 'Use standard MOU templates and give each approver a deadline.', route: '/mou' },
+  '6': { area: 'Partnerships team (follow-up)', fix: 'Log every partnership conversation and follow up on the stalled ones each month.', route: '/partnerships' },
+  '7': { area: 'IT and the international office', fix: 'Run partnership work on purpose-built software instead of email and spreadsheets.', route: '/' },
+  '8': { area: 'Records and archives', fix: 'Keep every MOU and partner record in one searchable place.', route: '/library' },
+  '9': { area: 'Mobility office', fix: 'Track every outgoing and incoming student digitally, stage by stage.', route: '/mobility' },
+  '10': { area: 'Registrar and IT (national systems)', fix: 'Connect records to YÖK, Erasmus+ and TÜBİTAK reporting so data is entered once.', route: '/settings' },
+  '11': { area: 'Senior leadership reporting', fix: 'Review partnership performance on a shared dashboard each term.', route: '/' },
+  lc1: { area: 'Senior leadership (Rectorate)', fix: 'Approve a current internationalization strategy with targets.', route: '/profile' },
+  lc2: { area: 'Senior leadership (organization)', fix: 'Give international relations a dedicated office and staff.', route: '/profile' },
+  lc3: { area: 'Finance office and senior leadership', fix: 'Add a dedicated budget line for internationalization.', route: '/profile' },
+  rf: { area: 'Academic staff (faculty readiness)', fix: 'Run short hands-on sessions on the digital and AI tools and share early wins with faculties.', route: '/library' },
+};
+
+function tierOf(score: number): PlanTier {
+  if (score >= 0.6) return 'now';
+  if (score >= 0.3) return 'next';
+  return 'keep';
+}
+
+export function buildActionPlan(inputs: IMGIPIInputs, r: IMGIPIResult): PlanEntry[] {
+  const out: PlanEntry[] = [];
+  const dims: [DimensionResult, number][] = [[r.ia, 3], [r.wf, 3], [r.did, 5]];
+  for (const [dim, n] of dims) {
+    for (const it of dim.items) {
+      const owner = ITEM_OWNER[it.id];
+      if (!owner) continue;
+      out.push({
+        key: it.id, label: it.label, raw: it.raw, score: it.score,
+        share: r.img > 0 ? it.score / n / 3 / r.img : 0,
+        side: 'gap', area: owner.area, fix: owner.fix, route: owner.route, tier: tierOf(it.score),
+      });
+    }
+  }
+  // Capacity side: IPI = ((LC + RF) / 2) × (1 − IMG). Each missing LC item
+  // costs a third of LC; a low RF costs its distance from 1.
+  const lcItems: [string, string, boolean][] = [
+    ['lc1', 'Rector-approved internationalization strategy', inputs.lc1_strategyDocument],
+    ['lc2', 'Dedicated international relations office', inputs.lc2_dedicatedOffice],
+    ['lc3', 'Internationalization budget line', inputs.lc3_budgetLine],
+  ];
+  const capShort = Math.max(1e-9, (1 - r.lc) + (1 - r.rf));
+  for (const [key, label, has] of lcItems) {
+    const owner = ITEM_OWNER[key];
+    out.push({
+      key, label, raw: has ? 'In place' : 'Missing', score: has ? 0 : 1,
+      share: has ? 0 : (1 / 3) / capShort,
+      side: 'capacity', area: owner.area, fix: owner.fix, route: owner.route, tier: has ? 'keep' : 'now',
+    });
+  }
+  const rfGap = 1 - r.rf;
+  out.push({
+    key: 'rf', label: 'Faculty readiness for digital and AI tools', raw: `RF ${r.rf.toFixed(2)} from ${inputs.surveyRespondents} survey answers`,
+    score: rfGap, share: rfGap / capShort, side: 'capacity',
+    area: ITEM_OWNER.rf.area, fix: ITEM_OWNER.rf.fix, route: ITEM_OWNER.rf.route, tier: tierOf(rfGap),
+  });
+  return out.sort((a, b) => b.score - a.score || b.share - a.share);
 }
