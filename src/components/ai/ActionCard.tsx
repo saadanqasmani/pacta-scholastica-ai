@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, Check, Download, FileText, GraduationCap, Handshake, Plane, Plus, Trash2 } from 'lucide-react';
+import { Building2, Check, Download, FileText, GraduationCap, Handshake, Mail, Plane, Plus, Trash2 } from 'lucide-react';
+import { emailUnderDevelopment } from '@/components/email/ConnectEmail';
 import { db } from '@/lib/localdb';
 import { cn } from '@/lib/utils';
 import {
   MOU_SCOPES,
   downloadDoc,
+  formalRequestLetter,
   laDocHtml,
   laTotals,
   mouClauses,
@@ -64,7 +66,11 @@ const T = {
     note: 'Note to include',
     saveUni: 'Add university',
     saveUniReq: 'Add and send request',
-    send: 'Send request',
+    send: 'Send in IRIS',
+    sendEmail: 'Send by email',
+    emailNotConnected: 'Your email is not connected to IRIS yet, so this cannot go out by email.',
+    connectEmail: 'Connect email',
+    sendInsteadInIris: 'Send it inside IRIS instead',
     confirmSend: 'Nothing is added or sent until you press the button.',
     suggestedTerms: (c: number, r: string) => `Suggested starting terms, sized to both sides' capacity (joint IPI ${c.toFixed(2)}; ${r === 'annual' ? 'review yearly' : 'review at mid-term'}). A suggestion: not yet checked against real outcomes.`,
   },
@@ -113,7 +119,11 @@ const T = {
     note: 'Eklenecek not',
     saveUni: 'Üniversiteyi ekle',
     saveUniReq: 'Ekle ve talebi gönder',
-    send: 'Talebi gönder',
+    send: 'IRIS içinden gönder',
+    sendEmail: 'E-postayla gönder',
+    emailNotConnected: 'E-postanız henüz IRIS’e bağlı değil, bu yüzden e-postayla gönderilemiyor.',
+    connectEmail: 'E-postayı bağla',
+    sendInsteadInIris: 'Bunun yerine IRIS içinden gönder',
     confirmSend: 'Düğmeye basana kadar hiçbir şey eklenmez veya gönderilmez.',
     suggestedTerms: (c: number, r: string) => `Önerilen başlangıç koşulları, iki tarafın kapasitesine göre (ortak IPI ${c.toFixed(2)}; ${r === 'annual' ? 'yıllık gözden geçirme' : 'dönem ortası gözden geçirme'}). Bir öneridir: gerçek sonuçlarla henüz doğrulanmadı.`,
   },
@@ -149,7 +159,17 @@ export function ActionCard({
   }, [p.homeId]);
 
   const locked = Boolean(done);
-  const update = (patch: Partial<OttoProposal>) => setP((prev) => ({ ...prev, ...patch }) as OttoProposal);
+  const update = (patch: Partial<OttoProposal>) =>
+    setP((prev) => {
+      const next = { ...prev, ...patch } as OttoProposal;
+      // Otto's own letter follows the chosen university and areas; a letter the user edited is left alone.
+      if (next.kind === 'partner_request' && next.letterAuto && !('note' in patch)) {
+        next.note = formalRequestLetter(next.homeName, next.partnerName, next.scopes, next.lang);
+      }
+      if (next.kind === 'partner_request' && 'note' in patch) next.letterAuto = false;
+      return next;
+    });
+  const [emailAsked, setEmailAsked] = useState(false);
 
   const pickPartner = (id: string, key: 'partner' | 'host') => {
     const name = unis.find((u) => u.id === id)?.name ?? '';
@@ -314,7 +334,7 @@ export function ActionCard({
           </div>
           <label className="block">
             <span className={label}>{t.note}</span>
-            <textarea disabled={locked} rows={2} className={field} value={p.note} onChange={(e) => update({ note: e.target.value })} />
+            <textarea disabled={locked} rows={9} className={cn(field, 'leading-relaxed')} value={p.note} onChange={(e) => update({ note: e.target.value })} data-testid="request-letter" />
           </label>
         </div>
       )}
@@ -434,6 +454,12 @@ export function ActionCard({
             <button type="button" disabled={saving} onClick={save} className="btn-liquid rounded-full px-3 py-1.5 font-semibold text-primary-foreground disabled:opacity-50">
               {saveLabel}
             </button>
+            {p.kind === 'partner_request' && (
+              <button type="button" onClick={() => setEmailAsked(true)} className="glass-pill flex items-center gap-1 rounded-full px-3 py-1.5" data-testid="send-email">
+                <Mail className="h-3.5 w-3.5" />
+                {t.sendEmail}
+              </button>
+            )}
             {(p.kind === 'mou' || p.kind === 'learning_agreement') && (
               <button
                 type="button"
@@ -452,6 +478,15 @@ export function ActionCard({
               {t.discard}
             </button>
           </div>
+          {emailAsked && p.kind === 'partner_request' && (
+            <div className="mt-2 rounded-xl border border-amber-300/60 bg-amber-50/70 p-2.5 dark:bg-amber-950/30" data-testid="email-not-connected">
+              <p className="font-medium">{t.emailNotConnected}</p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                <button type="button" onClick={emailUnderDevelopment} className="glass-pill rounded-full px-3 py-1">{t.connectEmail}</button>
+                <button type="button" disabled={saving} onClick={save} className="rounded-full px-3 py-1 text-primary underline">{t.sendInsteadInIris}</button>
+              </div>
+            </div>
+          )}
           <p className="mt-1.5 text-[10.5px] text-muted-foreground">{p.kind === 'add_university' || p.kind === 'partner_request' ? t.confirmSend : t.confirmNote}</p>
         </>
       )}

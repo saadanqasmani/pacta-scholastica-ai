@@ -120,7 +120,10 @@ export interface PartnerRequestProposal {
   partnerId: string | null;
   partnerName: string;
   scopes: string[];
+  /** The formal letter that goes with the request (editable). */
   note: string;
+  /** True while the letter is Otto's own draft, so it follows partner and scope changes. */
+  letterAuto?: boolean;
 }
 
 export type OttoProposal = MouProposal | MobilityProposal | LearningAgreementProposal | AddUniversityProposal | PartnerRequestProposal;
@@ -153,7 +156,7 @@ export function detectAction(text: string): ActionKind | null {
 }
 
 const PARTNER_ASK =
-  /\b(partner (up )?with|partnership (with|request|proposal)|start a partnership|become partners|propose a partnership|send (a |them a )?partner(ship)? request|request a partnership|reach out to)\b|ortaklık (kur|teklif|talebi|isteği)|ortak ol/;
+  /\b(partner (up )?with|partnership (with|request|proposal)|start a partnership|become partners|propose a partnership|send (a |an |them an? )?(partner(ship)?|mou|cooperation|collaboration) (request|proposal)|(mou|cooperation) (request|proposal) to|request an? (mou|partnership)|reach out to)\b|ortaklık (kur|teklif|talebi|isteği)|ortak ol|mou (talebi|isteği)/;
 const UNI_WORD = /\b(universit(y|ies|é|ät|à|ad)|college|institute|polytechnic|school of|academy|hochschule)\b|üniversite|enstitü/;
 
 /** Whether the message asks Otto to send an email (not built yet). */
@@ -178,6 +181,8 @@ function newUniversityFrom(text: string): { name: string; country: string } {
     name = named?.[1]?.trim() ?? '';
   }
   name = name.replace(/^(a|an|new)\s+/i, '').replace(/\s+(university|universities)\s*$/i, (m) => m).slice(0, 160);
+  // "a university", "any university", "one there": no actual name given.
+  if (/^(?:(?:a|an|any|some|one|the|new)\s+)*(?:universit(?:y|ies)|college|institution|school|one)$/i.test(name.trim())) name = '';
   const country = text.match(/\b(?:in|from|based in)\s+([A-ZÇĞİÖŞÜ][\p{L}-]+(?:\s+[A-ZÇĞİÖŞÜ][\p{L}-]+){0,2})/u)?.[1] ?? '';
   return { name, country };
 }
@@ -220,6 +225,58 @@ function academicYearFrom(text: string): string {
   return academicYearLabel(academicYearStart());
 }
 
+/** A formal partnership request letter: proper capitals and a professional tone, unlike chat. */
+export function formalRequestLetter(homeName: string, partnerName: string, scopes: string[], lang: Lang): string {
+  const list = (key: 'en' | 'tr') =>
+    scopes.map((id) => MOU_SCOPES.find((s) => s.id === id)?.[key] ?? id).join(', ');
+  if (lang === 'tr') {
+    return [
+      `Sayın ${partnerName || 'Uluslararası İlişkiler Ofisi'} yetkilileri,`,
+      '',
+      `${homeName} olarak kurumlarımız arasında akademik bir işbirliği başlatmayı önermek isteriz. Önerdiğimiz işbirliği alanları şunlardır: ${list('tr')}.`,
+      '',
+      'Bu çerçevede bir Mutabakat Zaptı (MOU) hazırlamaktan ve ayrıntıları sizinle görüşmekten memnuniyet duyarız. Uygun gördüğünüz bir tarihte çevrim içi bir toplantı planlayabiliriz.',
+      '',
+      'Değerlendirmeniz için şimdiden teşekkür ederiz.',
+      '',
+      'Saygılarımızla,',
+      `Uluslararası İlişkiler Ofisi, ${homeName}`,
+    ].join('\n');
+  }
+  return [
+    `Dear Colleagues at ${partnerName || 'the International Relations Office'},`,
+    '',
+    `On behalf of ${homeName}, we would like to propose an academic partnership between our institutions. The areas of cooperation we have in mind are: ${list('en')}.`,
+    '',
+    'We would be pleased to prepare a Memorandum of Understanding (MOU) on this basis and to discuss the details with you. We would welcome an online meeting at a time convenient for you.',
+    '',
+    'Thank you for considering this proposal. We look forward to hearing from you.',
+    '',
+    'Kind regards,',
+    `International Relations Office, ${homeName}`,
+  ].join('\n');
+}
+
+/** "a university in Palestine": pick one there that is not a partner yet. */
+async function universityInCountry(text: string, homeId: string): Promise<{ id: string; name: string } | null> {
+  const unis = ((await db.universities.toArray()) as Row[]).filter((u) => u.id !== homeId);
+  const q = text.toLocaleLowerCase('en-US');
+  const countries = [...new Set(unis.map((u) => String(u.country ?? '')))].filter(Boolean);
+  const country = countries
+    .sort((a, b) => b.length - a.length)
+    .find((c) => new RegExp(`\\b${c.toLocaleLowerCase('en-US').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(q));
+  if (!country) return null;
+  const mous = (await db.mous.toArray()) as Row[];
+  const partnered = new Set(
+    mous
+      .filter((m) => m.initiator_university_id === homeId || m.partner_university_id === homeId)
+      .map((m) => String(m.initiator_university_id === homeId ? m.partner_university_id : m.initiator_university_id))
+  );
+  const pool = unis.filter((u) => u.country === country);
+  const pickU = pool.find((u) => !partnered.has(String(u.id))) ?? pool[0];
+  return pickU ? { id: String(pickU.id), name: String(pickU.name) } : null;
+}
+
 export async function buildProposal(
   kind: ActionKind,
   text: string,
@@ -233,7 +290,19 @@ export async function buildProposal(
   if (!h) {
     return { error: lang === 'tr' ? 'önce sağ üstten bir kurum seçin, sonra hallederim.' : 'pick an institution at the top right first, then I can do that.' };
   }
-  const partner = await partnerFrom(text, h.id);
+  let partner = await partnerFrom(text, h.id);
+  if (kind === 'partner_request' && !partner) {
+    partner = await universityInCountry(text, h.id);
+    const place = text.match(/\b(?:in|from)\s+([A-ZÇĞİÖŞÜ][\p{L}'’-]+(?:\s+[A-ZÇĞİÖŞÜ][\p{L}'’-]+)?)/u)?.[1];
+    if (!partner && place && !newUniversityFrom(text).name) {
+      return {
+        error:
+          lang === 'tr'
+            ? `IRIS’te henüz ${place} üniversitesi yok. adını yazın, ekleyip talebi göndereyim.`
+            : `there's no university from ${place} in IRIS yet. tell me its name and I'll add it and send the request.`,
+      };
+    }
+  }
 
   if (kind === 'partner_request' && !partner) {
     const fresh = newUniversityFrom(text);
@@ -260,7 +329,11 @@ export async function buildProposal(
   if (kind === 'partner_request') {
     let scopes = MOU_SCOPES.filter((s) => s.words.test(text)).map((s) => s.id);
     if (!scopes.length) scopes = ['student_exchange', 'faculty_exchange'];
-    return { kind, lang, homeId: h.id, homeName: h.name, partnerId: partner?.id ?? null, partnerName: partner?.name ?? '', scopes, note: '' };
+    const partnerName = partner?.name ?? '';
+    return {
+      kind, lang, homeId: h.id, homeName: h.name, partnerId: partner?.id ?? null, partnerName, scopes,
+      note: formalRequestLetter(h.name, partnerName, scopes, lang), letterAuto: true,
+    };
   }
 
   if (kind === 'add_university') {
@@ -526,7 +599,9 @@ export function validate(p: OttoProposal): string | null {
 
 async function sendPartnerRequest(homeId: string, homeName: string, partnerId: string, partnerName: string, scopes: string[], note: string) {
   const areas = scopes.map((id) => MOU_SCOPES.find((s) => s.id === id)?.en ?? id).join(', ');
-  const message = `Partnership request from ${homeName}.\n\nProposed cooperation areas: ${areas}${note.trim() ? `\n\n${note.trim()}` : ''}\n\nSent with Otto in IRIS.`;
+  const message = note.trim()
+    ? note.trim()
+    : `Partnership request from ${homeName}.\n\nProposed cooperation areas: ${areas}.`;
   const { error } = await supabase.from('partner_requests').insert({
     from_university_id: homeId,
     to_university_id: partnerId,
