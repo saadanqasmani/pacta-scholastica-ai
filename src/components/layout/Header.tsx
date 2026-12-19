@@ -259,7 +259,7 @@ export function Header() {
           <Menu className="h-5 w-5" />
         </button>
         <Sheet open={drawer} onOpenChange={setDrawer}>
-          <SheetContent side="left" className="flex h-[100dvh] max-h-[100dvh] w-[17rem] flex-col p-0">
+          <SheetContent side="left" className="flex h-[100dvh] max-h-[100dvh] w-[18rem] flex-col p-0">
             <SheetTitle className="sr-only">IRIS menu</SheetTitle>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-10 pt-12" data-testid="menu-drawer">
               <SidebarNav onNavigate={() => setDrawer(false)} />
