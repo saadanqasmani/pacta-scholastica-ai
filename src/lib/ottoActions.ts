@@ -640,8 +640,8 @@ export function proposalIntro(p: OttoProposal): string {
   const tr = p.lang === 'tr';
   if (p.kind === 'mou') {
     const base = tr
-      ? `tamam, ${p.partnerName || 'ortak kurum'} ile bir MOU taslağı hazırladım. kontrol edin, gerekirse değiştirin, sonra kaydedin. ben imzalamıyorum haha`
-      : `tamam, here's a draft MOU${p.partnerName ? ` with ${p.partnerName}` : ''}. check it, tweak it, then save. I don't sign things, haha`;
+      ? `tamam, ${p.partnerName || 'ortak kurum'} ile bir MOU taslağı hazırladım. kontrol edin, gerekirse değiştirin, sonra kaydedin. ben imzalamıyorum 😅`
+      : `tamam, here's a draft MOU${p.partnerName ? ` with ${p.partnerName}` : ''}. check it, tweak it, then save. I don't sign things 😅`;
     const note = p.suggested
       ? tr
         ? `\n\nsüre, alanlar ve yıllık öğrenci sayısını iki tarafın kapasitesine (IMG/IPI) göre önerdim. bu bir öneri, gerçek verilerle henüz doğrulanmadı.`

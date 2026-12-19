@@ -336,7 +336,7 @@ export function adviceAnswer(text: string): string {
 
 export function identityAnswer(lang: 'en' | 'tr'): string {
   return lang === 'tr'
-    ? 'Ben Otto, IRIS\'in yapay zekâ asistanıyım\nDr. Osman Gültekin\'in tarzında konuşuyorum, onun izniyle. ama Osman değilim, haha'
+    ? 'Ben Otto, IRIS\'in yapay zekâ asistanıyım\nDr. Osman Gültekin\'in tarzında konuşuyorum, onun izniyle. ama Osman değilim 😅'
     : "I'm Otto, the AI assistant inside IRIS\nI talk in Dr. Osman Gültekin's style, with his blessing\nbut I'm not Osman. he has better jokes. allegedly";
 }
 
@@ -360,5 +360,5 @@ export function unknownAnswer(text: string, lang: 'en' | 'tr'): string {
 
 /** A short opener now and then, so data answers sound like Otto. */
 export function opener(): string {
-  return pick(['', '', '', '', '', 'tamam, ', 'ok so ', 'right, ', 'yani, ', 'well, well. ', 'okay okay, ']);
+  return pick(['', '', '', '', '', 'ok, ', 'ok so ', 'right, ', 'tamam, ', 'let me check. ']);
 }
