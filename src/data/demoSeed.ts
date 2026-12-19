@@ -17,6 +17,7 @@ import { chunkText } from '@/lib/libraryIndex';
 import { LITERATURE_LIBRARY, type LiteratureEntry } from '@/data/literatureLibrary';
 import { LITERATURE_UPDATES_2026 } from '@/data/literatureUpdates2026';
 import { academicYearStart } from '@/lib/academicYear';
+import { COMPREHENSIVE_TASKS } from '@/components/mobility/StudentMobilityTracking';
 
 export const HOME_ID = '54dfc8d0-8e29-4ef8-ace4-147df5c9557d';
 
@@ -705,6 +706,177 @@ Residence permits: after arrival, students must apply for a student residence pe
 /** A knowledge brief for EVERY university, generated from its structured
  *  data and baseline assessment, ingested into the Data Library — so
  *  library search and Ask IRIS can answer questions about any institution. */
+// ── Sample student mobility applications + document tracking (v7) ─────────
+// Twelve outgoing students spread across every mobility stage, so the
+// Student Mobility Tracking screen and Documentation > Student Tracking
+// never open empty in the demo. Dates are relative to the seed day.
+type MobilityStage = 'applied' | 'pre_departure' | 'pre_arrival' | 'arrival' | 'during' | 'post' | 'completed';
+
+const SAMPLE_STUDENTS: {
+  key: string; name: string; host: string; program: string; semester: string;
+  stage: MobilityStage; startIn: number; months: number; done: number; note: string;
+}[] = [
+  { key: 'elif', name: 'Elif Yıldız', host: 'int-warsaw', program: 'erasmus', semester: 'fall', stage: 'applied', startIn: 230, months: 5, done: 0.15, note: 'Application received. Waiting on transcript from the registrar.' },
+  { key: 'mert', name: 'Mert Aydın', host: 'int-sofia', program: 'erasmus', semester: 'spring', stage: 'pre_departure', startIn: 75, months: 5, done: 0.35, note: 'Nominated. Learning Agreement in draft with the host coordinator.' },
+  { key: 'zeynep', name: 'Zeynep Kaya', host: 'int-bucharest', program: 'erasmus', semester: 'spring', stage: 'pre_departure', startIn: 60, months: 5, done: 0.55, note: 'Language certificate submitted. Grant agreement to be signed.' },
+  { key: 'can', name: 'Can Demir', host: 'int-jordan', program: 'bilateral', semester: 'spring', stage: 'pre_departure', startIn: 45, months: 5, done: 0.75, note: 'Visa appointment booked. Insurance quote pending.' },
+  { key: 'ayse', name: 'Ayşe Çelik', host: 'int-sarajevo', program: 'erasmus', semester: 'spring', stage: 'pre_arrival', startIn: 18, months: 5, done: 0.92, note: 'Visa approved. Flight and dorm confirmed. Pre-departure briefing next week.' },
+  { key: 'yusuf', name: 'Yusuf Arslan', host: 'int-baku', program: 'bilateral', semester: 'spring', stage: 'pre_arrival', startIn: 9, months: 5, done: 0.97, note: 'All documents in. Airport pickup arranged by host buddy programme.' },
+  { key: 'selin', name: 'Selin Öztürk', host: 'int-tirana', program: 'erasmus', semester: 'fall', stage: 'arrival', startIn: -6, months: 5, done: 0.4, note: 'Arrived safely. Residence permit appointment on Monday.' },
+  { key: 'emre', name: 'Emre Şahin', host: 'int-alfarabi', program: 'internship', semester: 'fall', stage: 'arrival', startIn: -12, months: 3, done: 0.7, note: 'Certificate of arrival sent. Local SIM and bank account sorted.' },
+  { key: 'deniz', name: 'Deniz Koç', host: 'int-warsaw', program: 'erasmus', semester: 'fall', stage: 'during', startIn: -80, months: 5, done: 0.5, note: 'Learning Agreement changes approved. Mid-term check-in done.' },
+  { key: 'buse', name: 'Buse Erdoğan', host: 'int-cairo', program: 'bilateral', semester: 'full-year', stage: 'during', startIn: -100, months: 10, done: 0.3, note: 'Settled in. Asked for help with course registration for spring.' },
+  { key: 'kerem', name: 'Kerem Polat', host: 'int-bucharest', program: 'summer', semester: 'fall', stage: 'post', startIn: -120, months: 3, done: 0.45, note: 'Back home. Waiting on host transcript for credit recognition.' },
+  { key: 'irem', name: 'İrem Aksoy', host: 'int-sofia', program: 'erasmus', semester: 'spring', stage: 'completed', startIn: -300, months: 5, done: 1, note: 'Credits recognised. Final report and survey submitted.' },
+];
+
+/** Share of each phase complete, by stage (before, during, after). */
+function stageProgress(stage: MobilityStage, done: number): [number, number, number] {
+  switch (stage) {
+    case 'applied': return [done, 0, 0];
+    case 'pre_departure': return [done, 0, 0];
+    case 'pre_arrival': return [done, 0, 0];
+    case 'arrival': return [1, done * 0.4, 0];
+    case 'during': return [1, 0.4 + done * 0.5, 0];
+    case 'post': return [1, 1, done];
+    default: return [1, 1, 1];
+  }
+}
+
+async function seedStudentMobility(): Promise<void> {
+  const DAY = 86400000;
+  const now = Date.now();
+  const at = (days: number) => new Date(now + days * DAY).toISOString();
+  const ay = `${academicYearStart()}-${academicYearStart() + 1}`;
+  const nextAy = `${academicYearStart() + 1}-${academicYearStart() + 2}`;
+  const apps: Record<string, unknown>[] = [];
+  const tasks: Record<string, unknown>[] = [];
+
+  SAMPLE_STUDENTS.forEach((s, i) => {
+    const id = `demo-app-${s.key}`;
+    const endIn = s.startIn + Math.round(s.months * 30.4);
+    const status =
+      s.stage === 'applied' ? 'pending'
+      : s.stage === 'completed' ? 'completed'
+      : s.stage === 'pre_departure' || s.stage === 'pre_arrival' ? 'accepted'
+      : 'in_progress';
+    apps.push({
+      id,
+      university_id: HOME_ID,
+      host_university_id: s.host,
+      student_name: s.name,
+      student_email: `${s.key}.${i + 1}@student.example.edu`,
+      student_id_number: `2023${String(1040 + i * 37).padStart(5, '0')}`,
+      program_type: s.program,
+      academic_year: s.startIn > 200 ? nextAy : ay,
+      semester: s.semester,
+      status,
+      application_date: at(Math.min(s.startIn - 120, -5)),
+      start_date: at(s.startIn),
+      end_date: at(endIn),
+      notes: s.note,
+      created_at: at(Math.min(s.startIn - 120, -5)),
+      updated_at: at(-1),
+    });
+
+    const share = stageProgress(s.stage, s.done);
+    let order = 0;
+    (['before', 'during', 'after'] as const).forEach((phase, pi) => {
+      const list = COMPREHENSIVE_TASKS[phase];
+      const doneCount = Math.round(list.length * share[pi]);
+      list.forEach((t, ti) => {
+        const isDone = ti < doneCount;
+        // Spread due dates across the phase window.
+        const due =
+          phase === 'before' ? s.startIn - 90 + Math.round((ti / list.length) * 85)
+          : phase === 'during' ? s.startIn + Math.round((ti / list.length) * (endIn - s.startIn))
+          : endIn + 5 + ti * 4;
+        tasks.push({
+          id: `${id}-t${order}`,
+          application_id: id,
+          task_name: t.task_name,
+          description: t.description,
+          phase,
+          sort_order: order++,
+          requires_document: t.requires_document,
+          is_completed: isDone,
+          due_date: at(due).slice(0, 10),
+          completed_at: isDone ? at(Math.min(due, -1)) : null,
+          document_url: null,
+          document_name: null,
+          created_at: at(Math.min(s.startIn - 120, -5)),
+        });
+      });
+    });
+  });
+
+  await db.student_applications.bulkPut(apps);
+  await db.mobility_tasks.bulkPut(tasks);
+}
+
+const SAMPLE_DOC_STUDENTS: {
+  key: string; name: string; country: string; edu: string; stage: string; degree: string;
+  status: string; note: string; items: [string, string, string][];
+}[] = [
+  { key: 'ahmed', name: 'Ahmed Raza', country: 'Pakistan', edu: 'cambridge', stage: 'new_admission', degree: 'bachelors', status: 'in_review', note: 'A-level certificates need IBCC equivalence stamp.',
+    items: [['Passport copy', 'Identity', 'verified'], ['A-level certificate', 'Academic', 'submitted'], ['IBCC equivalence', 'Academic', 'pending'], ['Turkish Consulate attestation', 'Legalization', 'pending'], ['Photo (biometric)', 'Identity', 'verified']] },
+  { key: 'chioma', name: 'Chioma Okafor', country: 'Nigeria', edu: 'waec', stage: 'new_admission', degree: 'bachelors', status: 'incomplete', note: 'WAEC scratch card PIN missing for online check.',
+    items: [['Passport copy', 'Identity', 'verified'], ['WAEC result', 'Academic', 'rejected'], ['Birth certificate', 'Identity', 'submitted'], ['Bank statement', 'Financial', 'pending']] },
+  { key: 'aigerim', name: 'Aigerim Nurlanovna', country: 'Kazakhstan', edu: 'national', stage: 'transfer_in', degree: 'bachelors', status: 'in_review', note: 'Course matching for 48 ECTS under review by the faculty.',
+    items: [['Transcript (apostilled)', 'Academic', 'verified'], ['Course descriptions', 'Academic', 'submitted'], ['Good standing letter', 'Academic', 'submitted'], ['Passport copy', 'Identity', 'verified']] },
+  { key: 'omar', name: 'Omar Haddad', country: 'Jordan', edu: 'national', stage: 'enrolled', degree: 'masters', status: 'verified', note: 'All documents verified. Residence permit renewed.',
+    items: [['Bachelor diploma (apostilled)', 'Academic', 'verified'], ['Transcript', 'Academic', 'verified'], ['YÖK recognition', 'Legalization', 'verified'], ['Residence permit', 'Legal', 'verified']] },
+  { key: 'farah', name: 'Farah Siddiqui', country: 'India', edu: 'cbse', stage: 'freeze', degree: 'bachelors', status: 'in_review', note: 'Freeze request for medical reasons, one semester.',
+    items: [['Freeze petition', 'Administrative', 'submitted'], ['Medical report', 'Health', 'submitted'], ['Advisor approval', 'Academic', 'pending']] },
+  { key: 'yerlan', name: 'Yerlan Abenov', country: 'Uzbekistan', edu: 'national', stage: 'unfreeze', degree: 'masters', status: 'verified', note: 'Returning for spring. Fees cleared.',
+    items: [['Return petition', 'Administrative', 'verified'], ['Fee clearance', 'Financial', 'verified'], ['Updated passport copy', 'Identity', 'verified']] },
+  { key: 'mariam', name: 'Mariam Hassan', country: 'Egypt', edu: 'national', stage: 'transfer_out', degree: 'bachelors', status: 'in_review', note: 'Transferring to a partner university; transcript requested.',
+    items: [['Transfer request', 'Administrative', 'verified'], ['Official transcript', 'Academic', 'pending'], ['Library clearance', 'Administrative', 'submitted']] },
+  { key: 'reza', name: 'Reza Karimi', country: 'Iran', edu: 'national', stage: 'new_admission', degree: 'phd', status: 'incomplete', note: 'Master diploma needs Ministry of Science stamp.',
+    items: [['Master diploma', 'Academic', 'rejected'], ['Research proposal', 'Academic', 'submitted'], ['Two reference letters', 'Academic', 'verified'], ['English certificate (IELTS)', 'Language', 'verified']] },
+];
+
+async function seedStudentDocuments(): Promise<void> {
+  const DAY = 86400000;
+  const docs: Record<string, unknown>[] = [];
+  const items: Record<string, unknown>[] = [];
+  SAMPLE_DOC_STUDENTS.forEach((s, i) => {
+    const id = `demo-sdoc-${s.key}`;
+    const created = new Date(Date.now() - (4 + i * 6) * DAY).toISOString();
+    docs.push({
+      id,
+      university_id: HOME_ID,
+      student_name: s.name,
+      student_email: `${s.key}@applicant.example.com`,
+      student_id_number: s.stage === 'new_admission' ? null : `2024${String(2210 + i * 53).padStart(5, '0')}`,
+      country_of_origin: s.country,
+      education_system: s.edu,
+      stage: s.stage,
+      degree_level: s.degree,
+      status: s.status,
+      notes: s.note,
+      created_at: created,
+      updated_at: created,
+    });
+    s.items.forEach(([name, category, status], j) => {
+      items.push({
+        id: `${id}-i${j}`,
+        student_document_id: id,
+        document_name: name,
+        document_category: category,
+        status,
+        document_url: null,
+        stamps_verified: status === 'verified' && /apostill|attestation|YÖK|stamp/i.test(name) ? ['Apostille'] : null,
+        verification_notes: status === 'rejected' ? 'Missing official stamp. Ask the student to resubmit.' : null,
+        created_at: created,
+        updated_at: created,
+      });
+    });
+  });
+  await db.student_documents.bulkPut(docs);
+  await db.student_document_items.bulkPut(items);
+}
+
 async function seedUniversityBriefs(): Promise<void> {
   const unis = (await db.universities.toArray()) as Record<string, unknown>[];
   const assessments = (await db.img_ipi_assessments.toArray()) as Record<string, unknown>[];
@@ -825,6 +997,10 @@ const DEMO_TABLES = [
   'partner_requests',
   'partner_messages',
   'img_ipi_assessments',
+  'student_applications',
+  'mobility_tasks',
+  'student_documents',
+  'student_document_items',
 ] as const;
 const LEGACY_HANDBOOK_FILES = new Set([
   'partnership-handbook.md',
@@ -928,6 +1104,11 @@ export async function ensureDemoData(): Promise<void> {
       created_at: new Date().toISOString(),
       expires_at: '2099-01-01T00:00:00Z',
     });
+  }
+  // v7: sample student mobility applications and document tracking.
+  if (!(await db.student_applications.get('demo-app-elif'))) {
+    await seedStudentMobility();
+    await seedStudentDocuments();
   }
   if (stale) {
     await db.ai_evaluations.put({

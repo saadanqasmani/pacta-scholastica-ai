@@ -77,8 +77,27 @@ interface MobilityTask {
   document_name: string | null;
 }
 
+/** Where a student is in the mobility journey, from status and dates. */
+function mobilityStage(app: { status: string; start_date?: string | null; end_date?: string | null }): string {
+  if (app.status === 'completed') return 'Completed';
+  if (app.status === 'pending') return 'Applied';
+  if (app.status === 'rejected') return 'Not selected';
+  if (!app.start_date) return 'Pre-departure';
+  const now = Date.now();
+  const start = Date.parse(app.start_date);
+  const end = app.end_date ? Date.parse(app.end_date) : NaN;
+  const DAY = 86400000;
+  if (now < start - 30 * DAY) return 'Pre-departure';
+  if (now < start) return 'Pre-arrival';
+  if (!Number.isNaN(end) && now > end) return 'Post-mobility';
+  if (now < start + 21 * DAY) return 'Arrival';
+  return 'During mobility';
+}
+
+const STAGE_ORDER = ['Applied', 'Pre-departure', 'Pre-arrival', 'Arrival', 'During mobility', 'Post-mobility', 'Completed'];
+
 // Comprehensive mobility checklist with document requirements
-const COMPREHENSIVE_TASKS = {
+export const COMPREHENSIVE_TASKS = {
   before: [
     // Application Phase
     { task_name: 'Complete Online Application Form', description: 'Fill out and submit the official mobility application form through the university portal', requires_document: true, category: 'Application' },
@@ -213,6 +232,7 @@ export function StudentMobilityTracking() {
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [stageFilter, setStageFilter] = useState<string>('all');
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [uploadingTaskId, setUploadingTaskId] = useState<string | null>(null);
@@ -539,7 +559,8 @@ export function StudentMobilityTracking() {
     const matchesSearch = app.student_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
                          app.student_email.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesStatus = statusFilter === 'all' || app.status === statusFilter;
-    return matchesSearch && matchesStatus;
+    const matchesStage = stageFilter === 'all' || mobilityStage(app) === stageFilter;
+    return matchesSearch && matchesStatus && matchesStage;
   });
 
   const getStatusColor = (status: string) => {
@@ -686,6 +707,18 @@ export function StudentMobilityTracking() {
             </Select>
           </div>
 
+          <div className="flex flex-wrap gap-1.5" data-testid="stage-filter">
+            {['all', ...STAGE_ORDER].map(st => {
+              const n = st === 'all' ? applications.length : applications.filter(a => mobilityStage(a) === st).length;
+              if (st !== 'all' && n === 0) return null;
+              return (
+                <Button key={st} size="sm" variant={stageFilter === st ? 'default' : 'outline'} className="h-7 px-2 text-xs" onClick={() => setStageFilter(st)}>
+                  {st === 'all' ? 'All stages' : st} <span className="ml-1 opacity-70">{n}</span>
+                </Button>
+              );
+            })}
+          </div>
+
           <ScrollArea className="h-[600px]">
             <div className="space-y-2 pr-4">
               {filteredApplications.length === 0 ? (
@@ -718,9 +751,12 @@ export function StudentMobilityTracking() {
                             {app.academic_year} • {app.semester}
                           </div>
                         </div>
-                        <Badge className={getStatusColor(app.status)} variant="outline">
-                          {app.status}
-                        </Badge>
+                        <div className="flex flex-col items-end gap-1">
+                          <Badge className={getStatusColor(app.status)} variant="outline">
+                            {app.status.replace('_', ' ')}
+                          </Badge>
+                          <span className="text-[11px] font-medium text-primary">{mobilityStage(app)}</span>
+                        </div>
                       </div>
                     </CardContent>
                   </Card>

@@ -161,7 +161,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'mobility',
     title: 'Mobility',
-    body: 'Track incoming and outgoing students, manage applications and generate learning agreements.',
+    body: 'Track incoming and outgoing students, manage applications and generate learning agreements. Student tracking shows each student by stage, from applied and pre-departure through arrival to post-mobility.',
     route: '/mobility',
     targets: ['[data-tour-window="mobility"]', 'main h1'],
   },
@@ -182,7 +182,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'documentation',
     title: 'Student Documentation',
-    body: 'The documents each applicant needs, country-specific rules, and where every student stands.',
+    body: 'The documents each applicant needs, country-specific rules, and where every student stands: Student Tracking lists each student with verified, pending and rejected documents.',
     route: '/documentation',
     targets: tab('/documentation', 'recruitment'),
   },

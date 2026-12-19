@@ -36,6 +36,15 @@ const STAGES = [
   { value: 'transfer_out', labelKey: 'docs.stage.transferOut', icon: ArrowLeftRight },
 ];
 
+const DOC_STATUS_STYLE: Record<string, string> = {
+  verified: 'bg-green-500/10 text-green-700 border-green-500/20',
+  submitted: 'bg-blue-500/10 text-blue-700 border-blue-500/20',
+  in_review: 'bg-blue-500/10 text-blue-700 border-blue-500/20',
+  pending: 'bg-yellow-500/10 text-yellow-700 border-yellow-500/20',
+  incomplete: 'bg-orange-500/10 text-orange-700 border-orange-500/20',
+  rejected: 'bg-red-500/10 text-red-700 border-red-500/20',
+};
+
 const DEGREE_LEVELS = [
   { value: 'bachelors', labelKey: 'docs.degree.bachelors', icon: GraduationCap },
   { value: 'masters', labelKey: 'docs.degree.masters', icon: Briefcase },
@@ -94,8 +103,13 @@ export default function Documentation() {
       const { data: templatesData } = await supabase.from('document_requirement_templates').select('*').order('sort_order');
       const { data: rulesData } = await supabase.from('country_document_rules').select('*').order('country_name');
       if (selectedUniversity) {
-        const { data: studentsData } = await supabase.from('student_documents').select('*, student_document_items(*)').eq('university_id', selectedUniversity.id).order('created_at', { ascending: false });
-        setStudentDocuments(studentsData?.map(s => ({ ...s, items: s.student_document_items || [] })) || []);
+        const { data: studentsData } = await supabase.from('student_documents').select('*').eq('university_id', selectedUniversity.id).order('created_at', { ascending: false });
+        // Items are fetched separately: the offline store does not join tables.
+        const ids = (studentsData || []).map(s => s.id);
+        const { data: itemsData } = ids.length
+          ? await supabase.from('student_document_items').select('*').in('student_document_id', ids)
+          : { data: [] as StudentDocumentItem[] };
+        setStudentDocuments((studentsData || []).map(s => ({ ...s, items: (itemsData || []).filter(it => it.student_document_id === s.id) })));
       }
       setTemplates(templatesData || []); setCountryRules(rulesData || []);
     } catch (error) { console.error('Error fetching data:', error); toast.error('Failed to load document data'); } finally { setLoading(false); }
@@ -263,7 +277,49 @@ export default function Documentation() {
         <TabsContent value="tracking" className="space-y-6">
           <Card>
             <CardHeader><CardTitle className="flex items-center gap-2"><Users className="h-5 w-5" />{t('docs.studentDocTracking')}</CardTitle><CardDescription>{t('docs.trackingDesc')}</CardDescription></CardHeader>
-            <CardContent><div className="text-center py-12 text-muted-foreground">{t('docs.noStudentsFound')}</div></CardContent>
+            <CardContent>
+              {studentDocuments.length === 0 ? (
+                <div className="text-center py-12 text-muted-foreground">{t('docs.noStudentsFound')}</div>
+              ) : (
+                <Accordion type="multiple" className="space-y-2" data-testid="student-doc-tracking">
+                  {studentDocuments.map(sd => {
+                    const items = sd.items || [];
+                    const verified = items.filter(i => i.status === 'verified').length;
+                    const pct = items.length ? Math.round((verified / items.length) * 100) : 0;
+                    const stage = STAGES.find(st => st.value === sd.stage);
+                    const degree = DEGREE_LEVELS.find(d => d.value === sd.degree_level);
+                    return (
+                      <AccordionItem key={sd.id} value={sd.id} className="rounded-lg border px-4">
+                        <AccordionTrigger className="hover:no-underline">
+                          <div className="flex flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-left">
+                            <span className="font-medium">{sd.student_name}</span>
+                            <span className="text-xs text-muted-foreground">{sd.country_of_origin}</span>
+                            {stage && <Badge variant="outline" className="text-xs">{t(stage.labelKey)}</Badge>}
+                            {degree && <Badge variant="secondary" className="text-xs">{t(degree.labelKey)}</Badge>}
+                            <Badge variant="outline" className={`text-xs ${DOC_STATUS_STYLE[sd.status] || ''}`}>{sd.status.replace('_', ' ')}</Badge>
+                            <span className="ml-auto mr-2 text-xs text-muted-foreground">{verified}/{items.length} verified · {pct}%</span>
+                          </div>
+                        </AccordionTrigger>
+                        <AccordionContent>
+                          {sd.notes && <p className="mb-3 text-sm text-muted-foreground">{sd.notes}</p>}
+                          <div className="space-y-1.5">
+                            {items.map(it => (
+                              <div key={it.id} className="flex flex-wrap items-center gap-2 rounded-md bg-muted/40 px-3 py-2 text-sm">
+                                <FileCheck className="h-4 w-4 text-muted-foreground" />
+                                <span className="font-medium">{it.document_name}</span>
+                                <span className="text-xs text-muted-foreground">{it.document_category}</span>
+                                {it.verification_notes && <span className="text-xs text-red-600">{it.verification_notes}</span>}
+                                <Badge variant="outline" className={`ml-auto text-xs ${DOC_STATUS_STYLE[it.status] || ''}`}>{it.status}</Badge>
+                              </div>
+                            ))}
+                          </div>
+                        </AccordionContent>
+                      </AccordionItem>
+                    );
+                  })}
+                </Accordion>
+              )}
+            </CardContent>
           </Card>
         </TabsContent>
 
