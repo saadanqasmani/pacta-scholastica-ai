@@ -58,6 +58,8 @@ export interface Match {
   img: number;
   ipi: number;
   existing: boolean;
+  /** Percentage points of your gap profile this partner adds to your network's coverage. */
+  coverageAdds?: number;
 }
 
 /** Strength 0..1 per dimension (gaps are inverted). */
@@ -153,7 +155,114 @@ export function scoreMatch(
   };
 }
 
-/** Best matches for `self` among `candidates`, highest score first. */
+// ---------------------------------------------------------------------------
+// Portfolio Coverage Index (PCI)
+// ---------------------------------------------------------------------------
+
+export interface Coverage {
+  /** 0..1: how much of your gap profile the partner network covers, weighted by how big each gap is. */
+  value: number;
+  /** Per dimension, 0..1 of that gap covered by the best partner in it. */
+  per: Record<Dim, number>;
+}
+
+/**
+ * How much of `self`'s weaknesses its partner network covers as a whole.
+ * In each dimension only the strongest partner's surplus counts, so a
+ * second partner strong in the same place adds nothing (diminishing
+ * returns). Dimensions are weighted by how weak `self` is in them.
+ */
+export function portfolioCoverage(selfR: IMGIPIResult, partners: IMGIPIResult[]): Coverage {
+  const h = strengths(selfR);
+  const per = {} as Record<Dim, number>;
+  let num = 0;
+  let den = 0;
+  for (const d of DIMS) {
+    const need = 1 - h[d];
+    const best = partners.reduce((m, p) => Math.max(m, strengths(p)[d] - h[d]), 0);
+    const cov = need > 0 ? Math.min(1, best / need) : 1;
+    per[d] = Math.round(cov * 100) / 100;
+    num += need * cov;
+    den += need;
+  }
+  return { value: den ? num / den : 1, per };
+}
+
+/**
+ * Re-orders the best new-partner matches so the top of the list covers
+ * different gaps: each pick is the one (among the 20 best by score) that
+ * adds the most network coverage, with the match score as tie-break.
+ */
+function diversify(matches: Match[], selfR: IMGIPIResult, current: IMGIPIResult[], assessments: Map<string, IMGIPIResult>, picks = 9): Match[] {
+  const fresh = matches.filter((m) => !m.existing);
+  const pool = fresh.slice(0, 20);
+  const chosen: Match[] = [];
+  const network = [...current];
+  let base = portfolioCoverage(selfR, network).value;
+  while (chosen.length < Math.min(picks, pool.length)) {
+    let best: Match | null = null;
+    let bestValue = -1;
+    let bestAdds = 0;
+    for (const m of pool) {
+      if (chosen.includes(m)) continue;
+      const r = assessments.get(m.partner.id);
+      if (!r) continue;
+      const value = portfolioCoverage(selfR, [...network, r]).value;
+      const v = value + m.score / 1000;
+      if (v > bestValue) {
+        bestValue = v;
+        best = m;
+        bestAdds = value - base;
+      }
+    }
+    if (!best) break;
+    const r = assessments.get(best.partner.id)!;
+    network.push(r);
+    base = portfolioCoverage(selfR, network).value;
+    const adds = Math.round(bestAdds * 100);
+    chosen.push(adds >= 1 ? { ...best, coverageAdds: adds, reasons: [`Covers ${adds}% more of your gaps that your network does not cover yet.`, ...best.reasons] } : { ...best, coverageAdds: Math.max(0, adds) });
+  }
+  const rest = matches.filter((m) => !chosen.some((c) => c.partner.id === m.partner.id));
+  return [...chosen, ...rest];
+}
+
+// ---------------------------------------------------------------------------
+// Suggested starting terms for an agreement
+// ---------------------------------------------------------------------------
+
+export interface SuggestedTerms {
+  years: number;
+  scopes: string[];
+  studentsPerYear: number;
+  review: 'annual' | 'mid-term';
+  /** Joint capacity, sqrt(IPI × IPI). */
+  capacity: number;
+}
+
+/**
+ * Starting MOU terms sized to what both sides can deliver (their IPI and its
+ * parts). A suggestion only: it has not yet been checked against real
+ * outcomes.
+ */
+export function suggestTerms(selfR: IMGIPIResult, candR: IMGIPIResult): SuggestedTerms {
+  const capacity = Math.sqrt(Math.max(0, selfR.ipi) * Math.max(0, candR.ipi));
+  const weakest = Math.min(selfR.ipi, candR.ipi);
+  const rf = Math.min(selfR.rf, candR.rf);
+  const lc = Math.min(selfR.lc, candR.lc);
+  const scopes = ['student_exchange'];
+  if (rf >= 0.45) scopes.push('faculty_exchange');
+  if (rf >= 0.6 && lc >= 0.5) scopes.push('research');
+  if (lc >= 0.8 && capacity >= 0.4) scopes.push('joint_programs');
+  return {
+    years: capacity < 0.2 ? 2 : capacity < 0.35 ? 3 : 5,
+    scopes,
+    studentsPerYear: Math.max(2, Math.round(2 + 18 * weakest)),
+    review: capacity < 0.35 ? 'annual' : 'mid-term',
+    capacity: Math.round(capacity * 1000) / 1000,
+  };
+}
+
+/** Best matches for `self` among `candidates`: the top new partners chosen to cover different gaps, then by score. */
 export function findMatches(
   self: Institution,
   assessments: Map<string, IMGIPIResult>,
@@ -166,8 +275,10 @@ export function findMatches(
   const coveredRegions = new Set(current.filter((c) => c.region).map((c) => c.region as string));
   const coveredCountries = new Set(current.map((c) => c.country));
   if (self.region) coveredRegions.add(self.region);
-  return candidates
+  const ranked = candidates
     .filter((c) => c.id !== self.id && assessments.has(c.id))
     .map((c) => scoreMatch(self, selfR, c, assessments.get(c.id)!, { coveredCountries, coveredRegions, existing: partnerIds.has(c.id) }))
     .sort((x, y) => y.score - x.score);
+  const network = current.map((c) => assessments.get(c.id)).filter((r): r is IMGIPIResult => !!r);
+  return diversify(ranked, selfR, network, assessments);
 }

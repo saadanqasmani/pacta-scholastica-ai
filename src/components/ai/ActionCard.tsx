@@ -66,6 +66,7 @@ const T = {
     saveUniReq: 'Add and send request',
     send: 'Send request',
     confirmSend: 'Nothing is added or sent until you press the button.',
+    suggestedTerms: (c: number, r: string) => `Suggested starting terms, sized to both sides' capacity (joint IPI ${c.toFixed(2)}; ${r === 'annual' ? 'review yearly' : 'review at mid-term'}). A suggestion: not yet checked against real outcomes.`,
   },
   tr: {
     mou: 'MOU taslağı',
@@ -114,6 +115,7 @@ const T = {
     saveUniReq: 'Ekle ve talebi gönder',
     send: 'Talebi gönder',
     confirmSend: 'Düğmeye basana kadar hiçbir şey eklenmez veya gönderilmez.',
+    suggestedTerms: (c: number, r: string) => `Önerilen başlangıç koşulları, iki tarafın kapasitesine göre (ortak IPI ${c.toFixed(2)}; ${r === 'annual' ? 'yıllık gözden geçirme' : 'dönem ortası gözden geçirme'}). Bir öneridir: gerçek sonuçlarla henüz doğrulanmadı.`,
   },
 };
 
@@ -251,6 +253,7 @@ export function ActionCard({
               </label>
             )}
           </div>
+          {p.suggested && <p className="rounded-lg bg-violet-50 px-2 py-1.5 text-violet-800" data-testid="suggested-terms">{t.suggestedTerms(p.suggested.capacity, p.suggested.review)}</p>}
           <details className="rounded-lg bg-black/[0.03] px-2 py-1.5">
             <summary className="cursor-pointer select-none font-medium">
               {mouClauses(p).length} {t.clauses}

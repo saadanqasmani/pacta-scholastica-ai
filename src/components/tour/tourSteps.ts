@@ -61,7 +61,8 @@ export const TOUR_STEPS: TourStep[] = [
     title: 'Match cards',
     body:
       'Matches are scored from both sides: they are strong where you are weak, and you are strong where they are ' +
-      'weak. Each card shows what you gain, what they gain, and a button to start an MOU.',
+      'weak. Your profile shows how much of your gaps your current network covers, and the top matches are picked ' +
+      'to fill the areas it leaves open. Each card shows what you gain, what they gain, and a button to start an MOU.',
     route: '/matchmaker',
     targets: tab('/matchmaker', 'overview'),
   },
@@ -116,7 +117,7 @@ export const TOUR_STEPS: TourStep[] = [
     title: 'IMG/IPI Diagnostics',
     body:
       'Measures your internationalization gap (IMG) and your capacity to close it (IPI), shows where the gap ' +
-      'comes from, and forecasts how much each IRIS module would improve it.',
+      'comes from, forecasts how much each IRIS module would improve it, and suggests the order to do them in.',
     route: '/diagnostics',
     targets: tab('/diagnostics', 'overview'),
   },

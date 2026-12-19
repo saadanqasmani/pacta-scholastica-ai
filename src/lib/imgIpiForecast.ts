@@ -166,3 +166,28 @@ export function forecastInterventions(inputs: IMGIPIInputs): Forecast {
 
   return { baseline, entries, combined };
 }
+
+export interface RoadmapStep {
+  intervention: Intervention;
+  img: number;
+  imgBand: Band;
+  ipi: number;
+  ipiBand: Band;
+}
+
+/**
+ * A step-by-step plan: the best single intervention, then the best next one
+ * on top of it, and so on, each simulated with the framework equations.
+ */
+export function roadmapInterventions(inputs: IMGIPIInputs, steps = 3): RoadmapStep[] {
+  const out: RoadmapStep[] = [];
+  let current = inputs;
+  for (let k = 0; k < steps; k++) {
+    const next = forecastInterventions(current).entries.find((e) => e.imgDelta < -0.0005 || e.ipiDelta > 0.0005);
+    if (!next) break;
+    current = next.intervention.apply(current);
+    const r = computeIMGIPI(current);
+    out.push({ intervention: next.intervention, img: r.img, imgBand: r.imgBand, ipi: r.ipi, ipiBand: r.ipiBand });
+  }
+  return out;
+}

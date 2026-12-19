@@ -8,7 +8,7 @@ import { ArrowRight, Globe2, Handshake, Loader2, Sparkles, Target, Users } from 
 import { useUniversity } from '@/contexts/UniversityContext';
 import { useMatches } from '@/hooks/useMatches';
 import type { IMGIPIResult } from '@/lib/imgIpi';
-import { DIM_LABEL, type Match } from '@/lib/matchmaker';
+import { DIM_LABEL, portfolioCoverage, type Match } from '@/lib/matchmaker';
 import { PageHero, HeroStat, NetworkMap, ProgressRing, MoreDetails } from '@/components/visual';
 import { TONE, type Tone } from '@/components/visual/tones';
 import { SampleBadge } from '@/components/universities/UniversityFactsCard';
@@ -17,7 +17,7 @@ const scoreTone = (s: number): Tone => (s >= 60 ? 'emerald' : s >= 50 ? 'blue' :
 
 export default function Matchmaker() {
   const { selectedUniversity, universities } = useUniversity();
-  const { assessments, sampleIds, matches } = useMatches(selectedUniversity, universities);
+  const { assessments, sampleIds, partnerIds, matches } = useMatches(selectedUniversity, universities);
   const [region, setRegion] = useState('all');
   const [showExisting, setShowExisting] = useState(false);
   const [limit, setLimit] = useState(9);
@@ -26,6 +26,10 @@ export default function Matchmaker() {
   const shown = matches.filter((m) => (showExisting || !m.existing) && (region === 'all' || m.partner.region === region));
   const self = selectedUniversity && assessments?.get(selectedUniversity.id);
   const selfSample = !!selectedUniversity && sampleIds.has(selectedUniversity.id);
+  const coverage = useMemo(
+    () => (self && assessments ? portfolioCoverage(self, [...partnerIds].map((id) => assessments.get(id)).filter((r): r is IMGIPIResult => !!r)) : null),
+    [self, assessments, partnerIds]
+  );
 
   if (!selectedUniversity) return null;
 
@@ -60,6 +64,20 @@ export default function Matchmaker() {
               </div>
               <DimBars r={self} />
               <p className="text-xs text-muted-foreground">Matches favour partners that are strong where your bars are short, and that gain from where yours are long.</p>
+              {coverage && (
+                <div className="space-y-1.5 border-t pt-3" data-testid="network-coverage">
+                  <p className="text-sm font-semibold">Your network covers {Math.round(coverage.value * 100)}% of your gaps</p>
+                  <ul className="space-y-1 text-xs">
+                    {(Object.keys(coverage.per) as (keyof typeof coverage.per)[]).map((d) => (
+                      <li key={d} className="flex justify-between">
+                        <span>{DIM_LABEL[d]}</span>
+                        <span className={coverage.per[d] < 0.3 ? 'font-medium text-rose-700' : 'tabular-nums text-muted-foreground'}>{Math.round(coverage.per[d] * 100)}%</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-[11px] text-muted-foreground">For each area, the share of your gap covered by your strongest partner in it. The top matches are picked to fill the lowest ones.</p>
+                </div>
+              )}
             </CardContent></Card>
             <Card className="min-w-0 lg:col-span-2"><CardContent className="p-4">
               <p className="mb-2 flex items-center gap-2 text-sm font-semibold"><Globe2 className="h-4 w-4 text-violet-600" />Your top matches</p>
@@ -87,7 +105,8 @@ export default function Matchmaker() {
               <Handshake className="mr-1.5 h-4 w-4" />{showExisting ? 'Including current partners' : 'New partners only'}
             </Button>
             <MoreDetails label="How the match score works" className="basis-full">
-              Complementarity (40): they are strong where you are weak, and you are strong where they are weak; a one-sided
+              The first matches are chosen so that together they cover different gaps: each one is the match (among the 20 best)
+              that adds the most to your network&apos;s coverage. Complementarity (40): they are strong where you are weak, and you are strong where they are weak; a one-sided
               match scores low. Capacity (25): both IPIs, so both sides can act on an agreement. Stage fit (15): IMG levels
               close enough to work together. Strategic fit (20): a country or region your network does not reach yet (partners in your own country
               count for less), similar maturity, and no existing agreement. Scores of 60 and over are strong matches.
@@ -140,6 +159,7 @@ function MatchCard({ m, rank, sample }: { m: Match; rank: number; sample: boolea
               <Badge variant="outline">#{rank}</Badge>
               {m.score >= 60 && <Badge className={`${TONE.emerald.chip} border-0`}>Strong match</Badge>}
               {m.existing && <Badge variant="secondary">Current partner</Badge>}
+              {!!m.coverageAdds && m.coverageAdds >= 1 && <Badge className={`${TONE.violet.chip} border-0`} title="How much more of your gaps your network would cover">+{m.coverageAdds}% coverage</Badge>}
               {sample && <SampleBadge />}
             </div>
             <p className="mt-1 truncate font-semibold" title={m.partner.name}>{m.partner.name}</p>

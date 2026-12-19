@@ -15,7 +15,8 @@ import { db, ensureSeeded } from '@/lib/localdb';
 import { searchLibrary } from '@/lib/libraryIndex';
 import { factsFor, factsForPrompt } from '@/data/universityFacts';
 import type { IMGIPIResult, IMGIPIInputs } from '@/lib/imgIpi';
-import { forecastInterventions } from '@/lib/imgIpiForecast';
+import { forecastInterventions, roadmapInterventions } from '@/lib/imgIpiForecast';
+import { DIM_LABEL, portfolioCoverage } from '@/lib/matchmaker';
 
 type Row = Record<string, unknown>;
 
@@ -572,6 +573,36 @@ export async function buildChatContext(
           } catch {
             // forecast is best-effort
           }
+          try {
+            const steps = roadmapInterventions(d.assessment.inputs, 3);
+            if (steps.length >= 2) {
+              lines.push(
+                `Suggested order of improvements (each step on top of the previous, framework equations): ` +
+                  steps.map((st, i) => `${i + 1}. ${st.intervention.title} → IMG ${st.img.toFixed(3)}, IPI ${st.ipi.toFixed(3)} (${st.ipiBand})`).join('; ') +
+                  '.'
+              );
+            }
+          } catch {
+            // best-effort
+          }
+        }
+        try {
+          const rows = (await db.img_ipi_assessments.toArray()) as { university_id: string; result?: IMGIPIResult; created_at: string }[];
+          const latest = new Map<string, { r: IMGIPIResult; at: string }>();
+          for (const row of rows) {
+            if (!row.result || !d.partnerIds.includes(row.university_id)) continue;
+            const prev = latest.get(row.university_id);
+            if (!prev || row.created_at > prev.at) latest.set(row.university_id, { r: row.result, at: row.created_at });
+          }
+          if (latest.size) {
+            const cov = portfolioCoverage(r, [...latest.values()].map((v) => v.r));
+            const per = (Object.keys(cov.per) as (keyof typeof cov.per)[]).map((k) => `${DIM_LABEL[k]} ${Math.round(cov.per[k] * 100)}%`).join(', ');
+            lines.push(
+              `Partner network coverage of these gaps (Portfolio Coverage Index): ${Math.round(cov.value * 100)}% overall; by area: ${per}. Low areas are where a new partner helps most; the Partner Matchmaker picks its top matches to fill them.`
+            );
+          }
+        } catch {
+          // best-effort
         }
         sections.push(`IMG/IPI ASSESSMENT (latest):\n${lines.join('\n')}`);
       } else {

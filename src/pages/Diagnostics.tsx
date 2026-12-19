@@ -20,7 +20,7 @@ import {
   INSTITUTION_A_EXAMPLE,
   Band,
 } from '@/lib/imgIpi';
-import { forecastInterventions } from '@/lib/imgIpiForecast';
+import { forecastInterventions, roadmapInterventions } from '@/lib/imgIpiForecast';
 import { generateAssessmentReport } from '@/lib/assessmentReport';
 
 const DEFAULT_INPUTS: IMGIPIInputs = {
@@ -692,6 +692,27 @@ export default function Diagnostics() {
                           </div>
                         </div>
                       ))}
+                      {(() => {
+                        const steps = roadmapInterventions(inputs, 3);
+                        if (steps.length < 2) return null;
+                        return (
+                          <div className="rounded-lg border p-3" data-testid="roadmap">
+                            <p className="text-sm font-semibold">Suggested order</p>
+                            <p className="mb-2 text-xs text-muted-foreground">Each step is the best next move on top of the ones before it.</p>
+                            <ol className="space-y-1.5 text-sm">
+                              {steps.map((st, k) => (
+                                <li key={st.intervention.id} className="flex items-center justify-between gap-3">
+                                  <span><span className="font-mono text-muted-foreground">{k + 1}.</span> {st.intervention.title}</span>
+                                  <span className="shrink-0 text-right text-xs">
+                                    IMG <span className="font-mono">{st.img.toFixed(3)}</span> · IPI <span className="font-mono">{st.ipi.toFixed(3)}</span>{' '}
+                                    <Badge variant="outline" className={ipiBandColor(st.ipiBand)}>{st.ipiBand}</Badge>
+                                  </span>
+                                </li>
+                              ))}
+                            </ol>
+                          </div>
+                        );
+                      })()}
                       {forecast.combined && (
                         <div className="flex items-center justify-between gap-4 border-2 border-primary rounded-lg p-3 bg-primary/5">
                           <p className="text-sm font-semibold">All interventions combined</p>

@@ -23,6 +23,14 @@ import { supabase } from '@/integrations/supabase/client';
 import { namedUniversities } from '@/lib/localEngine';
 import { academicYearLabel, academicYearStart } from '@/lib/academicYear';
 import { detectLang } from '@/lib/brain';
+import { suggestTerms } from '@/lib/matchmaker';
+import type { IMGIPIResult } from '@/lib/imgIpi';
+
+async function latestResult(universityId: string): Promise<IMGIPIResult | null> {
+  const rows = (await db.img_ipi_assessments.where('university_id').equals(universityId).toArray()) as { result?: IMGIPIResult; created_at: string }[];
+  rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  return rows.find((r) => r.result)?.result ?? null;
+}
 
 type Row = Record<string, unknown>;
 type Lang = 'en' | 'tr';
@@ -48,6 +56,8 @@ export interface MouProposal {
   scopes: string[];
   years: number;
   studentsPerYear: number;
+  /** Set when the terms were sized from both sides' IMG/IPI (a suggestion, not validated). */
+  suggested?: { capacity: number; review: 'annual' | 'mid-term' };
 }
 
 export interface MobilityProposal {
@@ -273,11 +283,18 @@ export async function buildProposal(
   }
 
   if (kind === 'mou') {
-    let scopes = MOU_SCOPES.filter((s) => s.words.test(text)).map((s) => s.id);
-    if (!scopes.length) scopes = ['student_exchange', 'faculty_exchange'];
-    const years = Number(text.match(/\b(\d{1,2})[\s-]*(?:years?|yıl)/i)?.[1] ?? 5);
-    const perYear = Number(text.match(/\b(\d{1,3})\s*(?:\w+\s){0,2}(?:students?|öğrenci)/i)?.[1] ?? 10);
+    const namedScopes = MOU_SCOPES.filter((s) => s.words.test(text)).map((s) => s.id);
+    const namedYears = text.match(/\b(\d{1,2})[\s-]*(?:years?|yıl)/i)?.[1];
+    const namedPerYear = text.match(/\b(\d{1,3})\s*(?:\w+\s){0,2}(?:students?|öğrenci)/i)?.[1];
+    // Terms the user did not give are sized to both sides' capacity (IMG/IPI), when both are measured.
+    const [hr, pr] = partner ? await Promise.all([latestResult(h.id), latestResult(partner.id)]) : [null, null];
+    const sug = hr && pr ? suggestTerms(hr, pr) : null;
+    const scopes = namedScopes.length ? namedScopes : sug?.scopes ?? ['student_exchange', 'faculty_exchange'];
+    const years = Number(namedYears ?? sug?.years ?? 5);
+    const perYear = Number(namedPerYear ?? sug?.studentsPerYear ?? 10);
+    const usedSuggestion = !!sug && (!namedScopes.length || !namedYears || !namedPerYear);
     return {
+      suggested: usedSuggestion && sug ? { capacity: sug.capacity, review: sug.review } : undefined,
       kind,
       lang,
       homeId: h.id,
@@ -622,9 +639,15 @@ export async function saveProposal(p: OttoProposal): Promise<SaveResult> {
 export function proposalIntro(p: OttoProposal): string {
   const tr = p.lang === 'tr';
   if (p.kind === 'mou') {
-    return tr
+    const base = tr
       ? `oof ya, ${p.partnerName || 'ortak kurum'} ile bir MOU taslağı hazırladım. kontrol edin, gerekirse değiştirin, sonra kaydedin. ben imzalamıyorum haha`
       : `oof ya, here's a draft MOU${p.partnerName ? ` with ${p.partnerName}` : ''}. check it, tweak it, then save. I don't sign things, haha`;
+    const note = p.suggested
+      ? tr
+        ? `\n\nsüre, alanlar ve yıllık öğrenci sayısını iki tarafın kapasitesine (IMG/IPI) göre önerdim. bu bir öneri, gerçek verilerle henüz doğrulanmadı.`
+        : `\n\nI sized the length, areas and students a year to what both sides can deliver (their IMG/IPI). it's a suggestion, not yet checked against real outcomes.`
+      : '';
+    return base + note;
   }
   if (p.kind === 'mobility') {
     const dir = tr ? (p.direction === 'incoming' ? 'gelen' : 'giden') : p.direction;
