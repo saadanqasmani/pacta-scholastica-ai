@@ -360,5 +360,5 @@ export function unknownAnswer(text: string, lang: 'en' | 'tr'): string {
 
 /** A short opener now and then, so data answers sound like Otto. */
 export function opener(): string {
-  return pick(['', '', '', 'oof ya, ', 'ok so ', 'right, ', 'well, well. ']);
+  return pick(['', '', '', '', '', 'tamam, ', 'ok so ', 'right, ', 'yani, ', 'well, well. ', 'okay okay, ']);
 }
